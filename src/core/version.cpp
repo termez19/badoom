@@ -1,0 +1,11 @@
+#include "core/version.h"
+
+namespace bd
+{
+
+const char* versionString() noexcept
+{
+    return "0.1.0";
+}
+
+} // namespace bd

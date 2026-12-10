@@ -1,0 +1,8 @@
+tmpmem/
+.DS_Store
+build/
+build-*/
+.cache/
+compile_commands.json
+.tools/
+zz_*
