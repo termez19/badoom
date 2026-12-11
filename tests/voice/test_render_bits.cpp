@@ -18,6 +18,8 @@
 #include "core/sound.h"
 #include "core/sound_spec.h"
 #include "core/take.h"
+#include "support/hash.h"
+#include "voice/voice_test_support.h"
 
 namespace {
 
@@ -25,14 +27,8 @@ using bd::SoundSpec;
 
 // FNV-1a 64 over raw bytes
 struct Fnv {
-    std::uint64_t h = 1469598103934665603ull;
-    void bytes(const void* p, std::size_t n) {
-        const auto* b = static_cast<const unsigned char*>(p);
-        for (std::size_t i = 0; i < n; ++i) {
-            h ^= b[i];
-            h *= 1099511628211ull;
-        }
-    }
+    std::uint64_t h = bd::test::kFnvPinned;
+    void bytes(const void* p, std::size_t n) { h = bd::test::fnv1a(p, n, h); }
     void vec(const std::vector<float>& v) {
         const std::uint64_t n = v.size();
         bytes(&n, sizeof n);
@@ -71,14 +67,7 @@ std::shared_ptr<const bd::LayerSample> sample300ms() {
     return bd::makeSample(48000, bd::f32ToB64(x), "render_bits", bd::kMaxSampleFrames);
 }
 
-void masterAllOn(SoundSpec& s) {
-    s.master.filter.amount = 0.3;
-    s.master.filter.res = 0.5;
-    s.master.filter.slope = 24;
-    s.master.wide.amount = 1;
-    s.master.out.push = 0.8;
-    s.master.out.mode = bd::master::MasterSettings::Mode::both;
-}
+using bd::test::voice::masterAllOn;
 
 struct Case {
     std::string id;

@@ -8,6 +8,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/ui/Animator.h"
 #include "plugin/ui/MotionPrefs.h"
@@ -16,17 +17,10 @@
 using namespace bd::test::plugin_support;
 using bd::plugin::ui::Animator;
 using bd::plugin::ui::ParamBinding;
+using bd::test::ui_harness::GestureLog;
 
 namespace
 {
-    // Counts the gestures the host (the parameter listener) sees.
-    struct GestureLog final : juce::AudioProcessorParameter::Listener
-    {
-        int begins = 0, ends = 0, values = 0;
-        void parameterValueChanged (int, float) override { ++values; }
-        void parameterGestureChanged (int, bool starting) override { (starting ? begins : ends)++; }
-    };
-
     struct CountSub final : Animator::Subscriber
     {
         std::vector<double> times;

@@ -14,7 +14,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
+#include "support/timing.h"
 #include "core/dsp/curves.h"
 #include "core/release_curve.h"
 #include "core/sound_spec.h"
@@ -28,17 +30,15 @@ using namespace bd::test::plugin_support;
 using namespace bd::plugin::ui;
 using bd::plugin::PlayInfo;
 using bd::uimath::StageGeom;
+using bd::test::ui_harness::MotionGuard;
+using bd::test::ui_harness::UiEnv;
 
 namespace
 {
     constexpr int kW = 1240, kH = 394;   // the stage of the Toph layout (PLAN 1, C9)
 
-    struct Rig
+    struct Rig : UiEnv
     {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        UiContext ctx { *proc, anim, {}, {} };
         StageView view { ctx };
 
         Rig()
@@ -46,12 +46,6 @@ namespace
             anim.setManualClock (true);
             view.setSize (kW, kH);   // the stage of mockup v10 (PLAN C9)
         }
-    };
-
-    struct MotionGuard
-    {
-        explicit MotionGuard (bool reduced) { setMotionReducedForTest (reduced); }
-        ~MotionGuard() { setMotionReducedForTest (std::nullopt); }
     };
 
     // PLAN C9 at 1240 x 394, written out (not through StageGeom): PT 36 WB 338 zero 187 ap 143 ST 368 PB 368 FT 195 FB 334.
@@ -105,11 +99,6 @@ namespace
         explicit BlackStage (juce::Component& child) { addAndMakeVisible (child); }
         void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::black); }
     };
-
-    double ms (std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b)
-    {
-        return std::chrono::duration<double, std::milli> (b - a).count();
-    }
 
     bool near (juce::Colour c, juce::Colour want, int tol)
     {
@@ -784,7 +773,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_stage_timing_full_paint_and_playhead_fr
         g.addTransform (juce::AffineTransform::scale (scale));
         frame.paintEntireComponent (g, true);
     }
-    const double cold = ms (t0, std::chrono::steady_clock::now());
+    const double cold = bd::test::msSince (t0);
     const int builds = r.view.staticBuildsForTest();
 
     double bestFull = 1e9;
@@ -794,7 +783,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_stage_timing_full_paint_and_playhead_fr
         juce::Graphics g (img);
         g.addTransform (juce::AffineTransform::scale (scale));
         frame.paintEntireComponent (g, true);
-        bestFull = std::min (bestFull, ms (a, std::chrono::steady_clock::now()));
+        bestFull = std::min (bestFull, bd::test::msSince (a));
     }
 
     // a playhead frame: only the thin rects of the line are painted
@@ -813,7 +802,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_stage_timing_full_paint_and_playhead_fr
             clip.add (rc + r.view.getPosition());
         g.reduceClipRegion (clip);
         frame.paintEntireComponent (g, true);
-        bestHead = std::min (bestHead, ms (a, std::chrono::steady_clock::now()));
+        bestHead = std::min (bestHead, bd::test::msSince (a));
     }
 
     std::fprintf (stderr, "[ui_stage timing 1280x896 @2] cold full paint %.2f ms, full paint best of 5 %.2f ms, playhead frame best of 5 %.3f ms (static builds %d, cache %zu bytes)\n",

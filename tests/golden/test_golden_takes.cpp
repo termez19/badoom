@@ -23,6 +23,7 @@
 #include "core/take.h"
 #include "core/voice/sync_take_source.h"
 #include "support/golden.h"
+#include "support/timing.h"
 
 namespace golden = bd::test::golden;
 #include "core/master/master_limit.h"
@@ -36,17 +37,9 @@ namespace {
 // The take of the manifest case must be passable straight as a bd::RenderFn.
 static_assert(std::is_convertible_v<decltype(&bd::buildNoteTake), bd::RenderFn>);
 
-double msSince(std::chrono::steady_clock::time_point t0) {
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-}
-
-golden::Tier tierOf(const json::Value& c) { return c.str("tier") == "D" ? golden::Tier::D : golden::Tier::K; }
-
-const json::Value* findCase(const std::vector<json::Value>& cs, const std::string& id) {
-    for (const json::Value& c : cs)
-        if (c.str("id") == id) return &c;
-    return nullptr;
-}
+using bd::test::msSince;
+using golden::findCase;
+using golden::tierOf;
 
 // One channel of a case: compared with its file when the JS wrote one, else the C++ buffer must be empty (R: mono take,
 // sub: no sub). Returns false on a mismatch; counts the compared buffers.
@@ -118,17 +111,6 @@ bd::SoundSpec allOnSpec() {
     s.master.out.push = 0.8;
     s.master.out.mode = bd::master::MasterSettings::Mode::both;
     return s;
-}
-
-template <class F>
-double bestOf3(F&& f) {
-    double best = 1e30;
-    for (int i = 0; i < 3; ++i) {
-        const auto t0 = std::chrono::steady_clock::now();
-        f();
-        best = std::min(best, msSince(t0));
-    }
-    return best;
 }
 
 }  // namespace
@@ -314,10 +296,10 @@ TEST_CASE("golden_takes_render_time", "[golden_takes]") {
     for (const auto& tc : specs) {
         const auto& spec = tc.spec;
         const int semi = tc.semi;
-        const double full = bestOf3([&] { REQUIRE(bd::buildNoteTake(spec, semi) != nullptr); });
-        const double pre = bestOf3([&] { REQUIRE(bd::buildPreMaster(spec, semi).s1 > 0); });
+        const double full = bd::test::bestOf<3>([&] { REQUIRE(bd::buildNoteTake(spec, semi) != nullptr); });
+        const double pre = bd::test::bestOf<3>([&] { REQUIRE(bd::buildPreMaster(spec, semi).s1 > 0); });
         const bd::PreMaster pm = bd::buildPreMaster(spec, semi);
-        const double fin = bestOf3([&] { REQUIRE(bd::finishTake(pm, spec.master) != nullptr); });
+        const double fin = bd::test::bestOf<3>([&] { REQUIRE(bd::finishTake(pm, spec.master) != nullptr); });
         std::printf("TIMING buildNoteTake %s best of 3: %.1f ms (buildPreMaster %.1f ms, finishTake %.1f ms)\n", tc.id.c_str(), full, pre, fin);
     }
 }

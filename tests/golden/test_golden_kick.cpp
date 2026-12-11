@@ -10,6 +10,7 @@
 #include "core/kick_params.h"
 #include "core/kick_render.h"
 #include "support/golden.h"
+#include "support/timing.h"
 
 namespace golden = bd::test::golden;
 namespace json = bd::json;
@@ -45,7 +46,7 @@ TEST_CASE("golden_kick_render", "[golden_kick]") {
             const bd::RenderOpts opts = optsFrom(c.obj("opts"));
             const auto t0 = std::chrono::steady_clock::now();
             const bd::KickRender got = bd::render(p, opts);
-            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            const double ms = bd::test::msSince(t0);
             if (id == "k_808_os2") std::printf("golden_kick_render time %s: %.1f ms\n", id.c_str(), ms);
 
             const json::Value& files = c.obj("files");

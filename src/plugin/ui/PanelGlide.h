@@ -10,6 +10,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "plugin/ui/Gesture.h"
 #include "plugin/ui/ModeRow.h"
 #include "plugin/ui/Panel.h"
 #include "plugin/ui/PanelDirt.h"
@@ -86,7 +87,7 @@ private:
     ModeRow time_;
     ChoiceGrid modes_;
     PicCanvas pic_;
-    ParamGesture gesture_;
+    ParamTouch gesture_;
     GlowCache glow_ { 8 };
     double bpm_ = 120.0;
     int lastOn_ = mLegato;               // S:1257 lastOn

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <vector>
 
+#include "plugin/ui/DrawUtil.h"
 #include "plugin/ui/Theme.h"
 
 namespace bd::plugin::ui
@@ -93,9 +94,9 @@ namespace
         g.setColour (juce::Colour::fromRGBA (255, 255, 255, grey));
         const float fx = static_cast<float> (x), fy = static_cast<float> (y);
         if (centred)
-            g.drawText (text, juce::Rectangle<float> (fx - 40.0f, fy - 6.0f, 80.0f, 12.0f), juce::Justification::centred, false);
+            draw::label (g, text, fx, fy, juce::Justification::centred, { 80.0f, 12.0f, 6.0f });
         else
-            g.drawText (text, juce::Rectangle<float> (fx, fy - 6.0f, 60.0f, 12.0f), juce::Justification::centredLeft, false);
+            draw::label (g, text, fx, fy, juce::Justification::centredLeft, { 60.0f, 12.0f, 6.0f });
     }
 
     // The pitch lines of the page (S:663).
@@ -115,13 +116,6 @@ namespace
             if (st / g.V * (g.PR - g.PL) >= 80.0)
                 return st;
         return 1000.0;
-    }
-
-    juce::String pitchText (double f)
-    {
-        if (f >= 1000)
-            return juce::String (static_cast<int> (f / 1000)) + "k" + (f == 2000 ? " Hz" : "");
-        return juce::String (static_cast<int> (f));
     }
 
     // ---- additive layers --------------------------------------------------------------------------------------

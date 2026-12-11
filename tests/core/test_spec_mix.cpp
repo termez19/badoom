@@ -14,64 +14,27 @@
 #include "core/sound.h"
 #include "core/sound_spec.h"
 #include "core/take.h"
+#include "support/hash.h"
+#include "support/spec_helpers.h"
+
+using bd::test::Hashes;
+using bd::test::hashesOf;
+using bd::test::specFrom;
+using bd::test::specText;
+using bd::test::tone;
 
 namespace {
-
-bd::json::Value P(const std::string& text) {
-    std::string err;
-    bd::json::Value v = bd::json::parse(text, err);
-    INFO(err);
-    REQUIRE(err.empty());
-    return v;
-}
-
-bd::SoundSpec load(const std::string& text) { return bd::fromJson(P(text)); }
-std::string write(const bd::SoundSpec& s) { return bd::json::write(bd::toJson(s)); }
-
-std::uint64_t textHash(const std::string& s) {
-    std::uint64_t h = 1469598103934665603ULL;
-    for (unsigned char c : s) {
-        h ^= c;
-        h *= 1099511628211ULL;
-    }
-    return h;
-}
-
-// a deterministic Float32 mono sine of n frames as base64
-std::string tone(std::size_t n, double cycles = 7) {
-    std::vector<float> f(n);
-    for (std::size_t i = 0; i < n; ++i)
-        f[i] = static_cast<float>(0.5 * std::sin(6.283185307179586 * cycles * static_cast<double>(i) / static_cast<double>(n)));
-    return bd::f32ToB64(f);
-}
 
 // specs without mix (the page path): their sound must stay bit for bit what it was before the plugin path existed
 std::vector<bd::SoundSpec> pageSpecs() {
     std::vector<bd::SoundSpec> v;
     v.push_back(bd::factory808());
     v.push_back(bd::legacy808());
-    v.push_back(load(R"({"version":2,"layer":{"noise":{"level":1.2,"type":"hp","decay":80},)"
+    v.push_back(specFrom(R"({"version":2,"layer":{"noise":{"level":1.2,"type":"hp","decay":80},)"
                      R"("hit":{"source":"click","level":0.9,"offset":2,"hp":300}},"dirt":{"amount":0.5},"sub":{"on":true,"db":-3}})"));
-    v.push_back(load(R"({"version":2,"layer":{"hit":{"source":"sample","level":1.2,"offset":1,"hp":120,"follow":true,)"
+    v.push_back(specFrom(R"({"version":2,"layer":{"hit":{"source":"sample","level":1.2,"offset":1,"hp":120,"follow":true,)"
                      R"("sample":{"name":"t","sr":48000,"b64":")" + tone(4800) + R"("}}},"sub":{"on":false}})"));
     return v;
-}
-
-struct Hashes {
-    std::uint64_t json, sound, o0, h0, o5, h5;
-};
-
-Hashes hashesOf(const bd::SoundSpec& s) {
-    Hashes r{};
-    r.json = textHash(write(s));
-    r.sound = bd::hashPcm(bd::renderSound(s));
-    auto t0 = bd::buildNoteTake(s, 0);
-    auto t5 = bd::buildNoteTake(s, 5);
-    r.o0 = bd::hashPcm(t0->o);
-    r.h0 = bd::hashPcm(t0->h);
-    r.o5 = bd::hashPcm(t5->o);
-    r.h5 = bd::hashPcm(t5->h);
-    return r;
 }
 
 using Mix = bd::SoundSpec::Mix;
@@ -92,7 +55,7 @@ bool sameFrom(const std::vector<float>& a, const std::vector<float>& b, std::siz
 
 // a plugin spec: the 808 curves with a mix (all lanes at their defaults: body 0 dB, sub -6 dB on, the rest off)
 bd::SoundSpec plugin(const std::string& extra = "") {
-    return load(R"({"version":2,"mix":{)" + extra + "}}");
+    return specFrom(R"({"version":2,"mix":{)" + extra + "}}");
 }
 
 }  // namespace
@@ -112,7 +75,7 @@ TEST_CASE("spec_mix_page_specs_unchanged", "[spec_mix]") {
         INFO("spec " << i);
         REQUIRE_FALSE(specs[i].mix.present);
         REQUIRE_FALSE(bd::buildKick(specs[i]).mixed);
-        const Hashes h = hashesOf(specs[i]);
+        const Hashes h = hashesOf(specs[i], true);
         CHECK(h.json == before[i].json);
         CHECK(h.sound == before[i].sound);
         CHECK(h.o0 == before[i].o0);
@@ -284,7 +247,7 @@ TEST_CASE("spec_mix_body_db_moves_the_peak", "[spec_mix]") {
 TEST_CASE("spec_mix_tick_and_sample_together", "[spec_mix]") {
     const std::string smp = R"({"version":2,"layer":{"hit":{"source":"off","offset":1,"hp":20,"sample":{"name":"t","sr":48000,"b64":")" +
                             tone(4800) + R"("}}},"mix":{"sub":{"on":false})";
-    auto take = [&](const std::string& lanes) { return bd::buildPreMaster(load(smp + lanes + "}}"), 0); };
+    auto take = [&](const std::string& lanes) { return bd::buildPreMaster(specFrom(smp + lanes + "}}"), 0); };
     const bd::PreMaster none = take("");
     const bd::PreMaster tick = take(R"(,"hit":{"db":-3,"on":true})");
     const bd::PreMaster sam = take(R"(,"sample":{"db":-3,"on":true,"offset":3})");
@@ -303,13 +266,13 @@ TEST_CASE("spec_mix_tick_and_sample_together", "[spec_mix]") {
     REQUIRE(sameFrom(std::vector<float>(both.oMain.begin(), both.oMain.begin() + 144),
                      std::vector<float>(tick.oMain.begin(), tick.oMain.begin() + 144), 0));
     // the sample lane is muted in the sub render (as the click)
-    const bd::PreMaster subA = bd::buildPreMaster(load(smp + R"(,"sub":{"on":true}}})"), 0);
-    const bd::PreMaster subB = bd::buildPreMaster(load(smp + R"(,"sub":{"on":true},"sample":{"db":0,"on":true}}})"), 0);
+    const bd::PreMaster subA = bd::buildPreMaster(specFrom(smp + R"(,"sub":{"on":true}}})"), 0);
+    const bd::PreMaster subB = bd::buildPreMaster(specFrom(smp + R"(,"sub":{"on":true},"sample":{"db":0,"on":true}}})"), 0);
     REQUIRE_FALSE(subA.oSub.empty());
     REQUIRE(subA.oSub == subB.oSub);
     REQUIRE(subA.oMain != subB.oMain);
     // follow: the note gets its own resampled copy, the spec's sample is shared at semi 0
-    const bd::SoundSpec f = load(R"({"version":2,"layer":{"hit":{"follow":true,"sample":{"name":"t","sr":48000,"b64":")" + tone(4800) +
+    const bd::SoundSpec f = specFrom(R"({"version":2,"layer":{"hit":{"follow":true,"sample":{"name":"t","sr":48000,"b64":")" + tone(4800) +
                                  R"("}}},"mix":{"sample":{"on":true}}})");
     REQUIRE(bd::buildKick(f, 0).sample.captured == f.layer.hit.sample);
     const bd::KickParams up = bd::buildKick(f, 12);
@@ -320,7 +283,7 @@ TEST_CASE("spec_mix_tick_and_sample_together", "[spec_mix]") {
 // a low-pass at 20000 (or anything >= 19000) is no filter: bit for bit; below it the tick and the sample are filtered
 TEST_CASE("spec_mix_lp_20000_is_bit_exact", "[spec_mix]") {
     auto spec = [](double hitLp, double sampleLp) {
-        bd::SoundSpec s = load(R"({"version":2,"layer":{"hit":{"sample":{"name":"t","sr":48000,"b64":")" + tone(4800, 300) +
+        bd::SoundSpec s = specFrom(R"({"version":2,"layer":{"hit":{"sample":{"name":"t","sr":48000,"b64":")" + tone(4800, 300) +
                                R"("}}},"mix":{"hit":{"on":true,"db":0},"sample":{"on":true,"db":0}}})");
         s.layer.hit.lp = hitLp;
         s.mix.sample.lp = sampleLp;
@@ -337,7 +300,7 @@ TEST_CASE("spec_mix_lp_20000_is_bit_exact", "[spec_mix]") {
 
 TEST_CASE("spec_mix_json_round_trip", "[spec_mix]") {
     // without the plugin keys the text has none of them (the page specs' text hashes: spec_mix_page_specs_unchanged)
-    const std::string f = write(bd::factory808());
+    const std::string f = specText(bd::factory808());
     for (const char* k : {R"("mix")", R"("bend")", R"("env")", R"("lp")", R"("len")"}) {
         INFO(k);
         REQUIRE(f.find(k) == std::string::npos);
@@ -361,14 +324,14 @@ TEST_CASE("spec_mix_json_round_trip", "[spec_mix]") {
     s.env = 1;
     s.layer.hit.lp = 5000;
     s.layer.noise.len = bd::SoundSpec::Layer::Noise::Len::note;
-    const std::string text = write(s);
-    const bd::SoundSpec b = load(text);
+    const std::string text = specText(s);
+    const bd::SoundSpec b = specFrom(text);
     REQUIRE(b.mix == s.mix);
     REQUIRE(b.bend == -0.25);
     REQUIRE(b.env == 1);
     REQUIRE(b.layer.hit.lp == 5000);
     REQUIRE(b.layer.noise.len == bd::SoundSpec::Layer::Noise::Len::note);
-    REQUIRE(write(b) == text);
+    REQUIRE(specText(b) == text);
     // the places of the new keys
     REQUIRE(text.find(R"("release":{"mode":"time","ms":100,"c":-0.3},"env":1,"layer":)") != std::string::npos);
     REQUIRE(text.find(R"("hp":20,"lp":5000,"follow")") != std::string::npos);
@@ -380,7 +343,7 @@ TEST_CASE("spec_mix_json_round_trip", "[spec_mix]") {
 
 TEST_CASE("spec_mix_json_clamps_and_defaults", "[spec_mix]") {
     // an empty mix object is a present mix with the default lanes
-    const bd::SoundSpec e = load(R"({"mix":{}})");
+    const bd::SoundSpec e = specFrom(R"({"mix":{}})");
     REQUIRE(e.mix.present);
     REQUIRE(e.mix == [] {
         Mix m;
@@ -394,10 +357,10 @@ TEST_CASE("spec_mix_json_clamps_and_defaults", "[spec_mix]") {
     REQUIRE(e.mix.noise == Mix::Lane{-6, false});
     REQUIRE(e.mix.sub == Mix::Lane{-6, true});
     // not an object: no mix
-    REQUIRE_FALSE(load(R"({"mix":3})").mix.present);
-    REQUIRE_FALSE(load(R"({"mix":null})").mix.present);
+    REQUIRE_FALSE(specFrom(R"({"mix":3})").mix.present);
+    REQUIRE_FALSE(specFrom(R"({"mix":null})").mix.present);
 
-    const bd::SoundSpec c = load(R"({"mix":{"body":{"db":40,"on":"yes"},"hit":{"db":-100,"on":true},)"
+    const bd::SoundSpec c = specFrom(R"({"mix":{"body":{"db":40,"on":"yes"},"hit":{"db":-100,"on":true},)"
                                  R"("sample":{"db":"x","offset":99,"hp":1,"lp":50},"noise":{"db":-61},"sub":{"on":false}},)"
                                  R"("bend":7,"env":1.4,"layer":{"hit":{"lp":100000},"noise":{"len":"long"}}})");
     REQUIRE(c.mix.body == Mix::Lane{12, true});  // a non-bool "on" keeps the default
@@ -413,7 +376,7 @@ TEST_CASE("spec_mix_json_clamps_and_defaults", "[spec_mix]") {
     REQUIRE(c.env == 1);
     REQUIRE(c.layer.hit.lp == 20000);
     REQUIRE(c.layer.noise.len == bd::SoundSpec::Layer::Noise::Len::short_);
-    const bd::SoundSpec n = load(R"({"bend":-3,"env":-2,"layer":{"hit":{"lp":10},"noise":{"len":"note"}}})");
+    const bd::SoundSpec n = specFrom(R"({"bend":-3,"env":-2,"layer":{"hit":{"lp":10},"noise":{"len":"note"}}})");
     REQUIRE(n.bend == -1);
     REQUIRE(n.env == 0);
     REQUIRE(n.layer.hit.lp == 200);
@@ -472,7 +435,7 @@ TEST_CASE("spec_mix_lane_edges_sample_starts_and_stops_on_half_cosines", "[spec_
     for (std::size_t i = 0; i < pcm.size(); ++i)
         pcm[i] = static_cast<float>(0.8 * std::cos(6.283185307179586 * 100 * static_cast<double>(i) / 48000));
     REQUIRE(std::fabs(pcm.back()) > 0.79f);
-    const bd::SoundSpec s = load(R"({"version":2,"layer":{"hit":{"source":"off","sample":{"name":"t","sr":48000,"b64":")" +
+    const bd::SoundSpec s = specFrom(R"({"version":2,"layer":{"hit":{"source":"off","sample":{"name":"t","sr":48000,"b64":")" +
                                  bd::f32ToB64(pcm) + R"("}}},"mix":{"body":{"on":false},"sub":{"on":false},)"
                                  R"("sample":{"on":true,"db":0,"offset":3}}})");
     const bd::KickParams k = bd::buildKick(s, 0);
@@ -492,7 +455,7 @@ TEST_CASE("spec_mix_lane_edges_sample_starts_and_stops_on_half_cosines", "[spec_
 TEST_CASE("spec_mix_lane_edges_noise_with_attack_0_starts_on_a_half_cosine", "[spec_mix]") {
     for (const char* type : {"hp", "bp", "lp"}) {
         INFO("type " << type);
-        const bd::SoundSpec s = load(std::string(R"({"version":2,"layer":{"noise":{"level":1,"type":")") + type +
+        const bd::SoundSpec s = specFrom(std::string(R"({"version":2,"layer":{"noise":{"level":1,"type":")") + type +
                                      R"(","freq":3000,"attack":0,"decay":60}},"mix":{"body":{"on":false},"sub":{"on":false},)"
                                      R"("noise":{"on":true,"db":0}}})");
         const bd::KickParams k = bd::buildKick(s, 0);
@@ -508,7 +471,7 @@ TEST_CASE("spec_mix_lane_edges_noise_with_attack_0_starts_on_a_half_cosine", "[s
         CHECK(now[end - 1] == 0.0f);
     }
     // the short noise with its own attack of 0.5 ms (the default) already rises on a half cosine: kept bit for bit
-    const bd::SoundSpec d = load(R"({"version":2,"layer":{"noise":{"level":1,"type":"hp","attack":0.5}},)"
+    const bd::SoundSpec d = specFrom(R"({"version":2,"layer":{"noise":{"level":1,"type":"hp","attack":0.5}},)"
                                  R"("mix":{"body":{"on":false},"sub":{"on":false},"noise":{"on":true,"db":0}}})");
     const bd::KickParams kd = bd::buildKick(d, 0);
     REQUIRE(kd.noise.attack == 0.5);
@@ -517,7 +480,7 @@ TEST_CASE("spec_mix_lane_edges_noise_with_attack_0_starts_on_a_half_cosine", "[s
 
 TEST_CASE("spec_mix_lane_edges_tick_starts_and_stops_on_half_cosines", "[spec_mix]") {
     // at oversample 1 the tick is added at 48 kHz (no decimation filter): the edge is exact; offset 2 ms = 96 samples
-    const bd::SoundSpec s = load(R"({"version":2,"layer":{"hit":{"offset":2,"click":{"decay":10}}},)"
+    const bd::SoundSpec s = specFrom(R"({"version":2,"layer":{"hit":{"offset":2,"click":{"decay":10}}},)"
                                  R"("mix":{"body":{"on":false},"sub":{"on":false},"hit":{"on":true,"db":0}}})");
     const bd::KickParams k = bd::buildKick(s, 0);
     REQUIRE(k.click.source == bd::ClickSource::Synth);

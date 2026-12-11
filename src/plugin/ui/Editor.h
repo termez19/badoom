@@ -153,6 +153,7 @@ public:
     // The current sound as the UI shows it (the root view with its stems and the release of the parameters; null = none
     // yet), and what the stage shows now (a held snapshot's view, else the current one).
     std::shared_ptr<const bd::WaveView> currentView() const noexcept { return curView_; }
+    std::shared_ptr<const bd::WaveView> stemsViewForTest() const noexcept { return stemsView_; }
     std::shared_ptr<const bd::WaveView> stageWaveView() const noexcept { return heldView_ != nullptr ? heldView_ : curView_; }
     UiContext& context() noexcept { return ctx_; }
     Animator& animator() noexcept { return anim_; }
@@ -291,6 +292,8 @@ private:
     std::shared_ptr<const bd::WaveView> baseView_;   // seenView_ with its stems (null while they are built)
     std::shared_ptr<const bd::WaveView> curView_;    // baseView_ (or seenView_) at the release of the parameters
     std::shared_ptr<const bd::WaveView> heldView_;   // the view of a held snapshot (null: none held)
+    std::shared_ptr<const bd::WaveView> stemsView_;  // the last curView_ with its stems: MIX and the LAYERS tabs keep it
+                                                     // while the stems of a newer one are built (no flat flash)
     double seenRelC_ = -0.3;                         // the release shape of the curves (relC)
     std::vector<bd::RelPt> seenRelPts_;              // the extra points of the release of the curves (release.pts)
     std::uint64_t viewSeq_ = 0;                      // the last job given to the worker

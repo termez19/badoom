@@ -146,7 +146,7 @@ void drawHandle (juce::Graphics& g, juce::Point<float> pos, Axis axis, juce::Col
     g.strokePath (body, juce::PathStrokeType (1.0f));
     if (innerDot && shape != Shape::dot)
     {
-        g.setColour (off ? juce::Colour (0xff444444) : juce::Colours::black);   // part4:84: the hold node has a dark dot, no bright core
+        g.setColour (off ? grey::axis : juce::Colours::black);   // part4:84: the hold node has a dark dot, no bright core
         g.fillEllipse (-1.8f, -1.8f, 3.6f, 3.6f);
     }
     else if (! off)

@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstring>
 
+#include "plugin/ui/DrawUtil.h"
+#include "plugin/ui/Gesture.h"
+#include "plugin/ui/SpecFrame.h"
 #include "plugin/ui/Theme.h"
 #include "plugin/ui/UiNum.h"
 
@@ -39,32 +42,11 @@ namespace
     };
     constexpr const char* kTypeNames[3] = { "lp", "bp", "hp" };
 
-
-    // '3k', '1.2k', '850'
-    juce::String hzK (double f)
-    {
-        if (f >= 1000.0)
-        {
-            const double k = f / 1000.0;
-            return std::fmod (k, 1.0) != 0.0 ? juce::String (k, 1) : juce::String (static_cast<int> (k));
-        }
-        return juce::String (static_cast<int> (jsRound (f)));
-    }
-
-    juce::String msText (double ms) { return juce::String (ms, ms < 10.0 ? 1 : 0) + " ms"; }
-
-    void label (juce::Graphics& g, const juce::String& s, float x, float yMid, juce::Justification j)
-    {
-        constexpr float w = 110.0f;
-        const float left = j == juce::Justification::centredRight ? x - w : j == juce::Justification::centred ? x - w * 0.5f : x;
-        g.drawText (s, juce::Rectangle<float> (left, yMid - 6.0f, w, 12.0f), j, false);
-    }
-
-    void vline (juce::Graphics& g, int x, float y0, float y1) { g.fillRect (static_cast<float> (x), y0, 1.0f, y1 - y0); }
-    void hline (juce::Graphics& g, float x0, float x1, int y) { g.fillRect (x0, static_cast<float> (y), x1 - x0, 1.0f); }
-
-    // the response at the 161 points of the spectrum
-    double pointHz (int i) { return 20.0 * std::pow (1000.0, i / 160.0); }
+    // the box of every caption of the pictures: 110 wide, 12 high, centred on the given middle
+    constexpr draw::LabelBox kLabelBox { 110.0f, 12.0f, 6.0f };
+    // the frame of the spectrum: the whole tab width, +12 .. -36 dB on kTop .. kBase
+    constexpr spec::Axes kAxes { 0.0, LayerNoise::kTop, static_cast<double> (LayerNoise::kWidth), LayerNoise::kBase,
+                                 LayerNoise::kTopDb, LayerNoise::kBotDb };
 
     // The silhouette of a word in the 28 x 15 box (part6.html wordSil).
     juce::Path wordPath (const LayerNoise::Word& w)
@@ -76,30 +58,11 @@ namespace
             v[i] = LayerNoise::responseDb (w.type, w.freq, w.q, 20.0 * std::pow (1000.0, i / 40.0));
             mx = std::max (mx, v[i]);
         }
-        juce::Path p;
-        for (int i = 0; i <= n; ++i)
-        {
+        return draw::pathOf (n + 1, [&] (int i) {
             const float x = static_cast<float> (1.0 + i / 40.0 * 26.0);
             const float y = static_cast<float> (clampD (2.0 + (mx - v[i]) * 11.0 / 30.0, 2.0, 14.0));
-            if (i == 0)
-                p.startNewSubPath (x, y);
-            else
-                p.lineTo (x, y);
-        }
-        return p;
-    }
-
-    std::uint64_t mixKey (std::initializer_list<double> values)
-    {
-        std::uint64_t h = 1469598103934665603ull;
-        for (double v : values)
-        {
-            std::uint64_t b = 0;
-            std::memcpy (&b, &v, sizeof b);
-            h = (h ^ b) * 1099511628211ull;
-            h ^= h >> 29;
-        }
-        return h;
+            return juce::Point<float> (x, y);
+        });
     }
 }
 
@@ -107,7 +70,7 @@ namespace
 
 double LayerNoise::xOfHz (double hz) noexcept
 {
-    return std::log (clampD (hz, 20.0, 20000.0) / 20.0) / std::log (1000.0) * kWidth;
+    return kAxes.xOfHz (clampD (hz, 20.0, 20000.0));
 }
 
 double LayerNoise::hzOfX (double x) noexcept
@@ -117,7 +80,7 @@ double LayerNoise::hzOfX (double x) noexcept
 
 double LayerNoise::yOfDb (double db) noexcept
 {
-    return kTop + (kTopDb - db) / (kTopDb - kBotDb) * (kBase - kTop);
+    return kAxes.yOfDb (db);
 }
 
 double LayerNoise::dbOfY (double y) noexcept
@@ -393,10 +356,10 @@ std::vector<juce::String> LayerNoise::texts() const
         t.push_back (s);
     t.push_back (nodeText());
     t.push_back ("sweeps to " + PanelFilter::fmtHz (freqEnd_.plain()));
-    t.push_back ("attack " + msText (attack_.plain()));
-    t.push_back ("hold " + msText (hold_.plain()));
-    t.push_back ("decay " + msText (decay_.plain()));
-    t.push_back ("sweep " + msText (sweep_.plain()));
+    t.push_back ("attack " + num::msText (attack_.plain()));
+    t.push_back ("hold " + num::msText (hold_.plain()));
+    t.push_back ("decay " + num::msText (decay_.plain()));
+    t.push_back ("sweep " + num::msText (sweep_.plain()));
     t.push_back (spec_.getTitle());
     t.push_back (time_.getTitle());
     return t;
@@ -419,51 +382,15 @@ void LayerNoise::onParam()
 
 // ---- gestures ---------------------------------------------------------------------------------------------------------------
 
-void LayerNoise::put (ParamBinding& b, double v)
-{
-    b.begin();
-    b.set (v);
-    b.end();
-}
-
-void LayerNoise::grab (int which)
-{
-    held_[which].start = held_[which].b->plain();
-    held_[which].open = false;
-}
-
-void LayerNoise::drive (int which, double v)
-{
-    auto& h = held_[which];
-    if (! h.open)
-    {
-        h.b->begin();
-        h.open = true;
-    }
-    h.b->set (v);
-}
-
-void LayerNoise::finishDrag (bool cancel)
-{
-    for (auto& h : held_)
-        if (h.open)
-        {
-            if (cancel)
-                h.b->set (h.start);
-            h.b->end();
-            h.open = false;
-        }
-}
-
 void LayerNoise::pickWord (int i)
 {
     const auto& w = word (i);
     ctx_.begin();
-    put (type_, w.type);
-    put (freq_, w.freq);
-    put (freqEnd_, w.freqEnd);
-    put (sweep_, w.sweep);
-    put (q_, w.q);
+    putValue (type_, w.type);
+    putValue (freq_, w.freq);
+    putValue (freqEnd_, w.freqEnd);
+    putValue (sweep_, w.sweep);
+    putValue (q_, w.q);
     ctx_.end();
     onParam();
 }
@@ -472,9 +399,9 @@ void LayerNoise::pickMode (int i)
 {
     ctx_.begin();
     if (i < 3)
-        put (type_, i);
+        putValue (type_, i);
     else
-        put (len_, i == 4 ? 1.0 : 0.0);
+        putValue (len_, i == 4 ? 1.0 : 0.0);
     ctx_.end();
     onParam();
 }
@@ -499,20 +426,20 @@ std::vector<PicHandle> LayerNoise::specHandles()
         tx_ = n.x;
         ty_ = n.y;
         together_ = std::abs (freqEnd_.plain() - freq_.plain()) < 1.0;
-        grab (hF);
-        grab (hE);
-        grab (hQ);
+        held_[hF].grab();
+        held_[hE].grab();
+        held_[hQ].grab();
     };
     node.drag = [this] (const DragInfo& d) {
         tx_ = clampD (tx_ + d.dx, xOfHz (kFreqLo), xOfHz (kFreqHi));
         ty_ = clampD (ty_ + d.dy, yOfDb (qToDb (kQHi)), yOfDb (qToDb (kQLo)));
         const double f = jsRound (hzOfX (tx_));
-        drive (hF, f);
-        drive (hQ, jsRound (dbToQ (dbOfY (ty_)) * 100.0) / 100.0);
+        held_[hF].drive (f);
+        held_[hQ].drive (jsRound (dbToQ (dbOfY (ty_)) * 100.0) / 100.0);
         if (together_)
-            drive (hE, f);
+            held_[hE].drive (f);
     };
-    node.end = [this] (bool cancel) { finishDrag (cancel); };
+    node.end = [this] (bool cancel) { finishDrag (held_, cancel); };
     node.dbl = [this] {
         freq_.reset();
         freqEnd_.reset();
@@ -520,14 +447,14 @@ std::vector<PicHandle> LayerNoise::specHandles()
     };
     node.key = [this] (int lr, int ud, bool fine) {
         if (ud != 0)
-            put (q_, clampD (jsRound (q_.plain() * std::pow (2.0, ud * (fine ? 0.05 : 0.25)) * 100.0) / 100.0, kQLo, kQHi));
+            putValue (q_, clampD (jsRound (q_.plain() * std::pow (2.0, ud * (fine ? 0.05 : 0.25)) * 100.0) / 100.0, kQLo, kQHi));
         if (lr != 0)
         {
             const bool flat = std::abs (freqEnd_.plain() - freq_.plain()) < 1.0;
             const double f = jsRound (clampD (freq_.plain() * std::pow (2.0, lr * (fine ? 0.05 : 0.25)), kFreqLo, kFreqHi));
-            put (freq_, f);
+            putValue (freq_, f);
             if (flat)
-                put (freqEnd_, f);
+                putValue (freqEnd_, f);
         }
     };
     node.hint = [this] { return nodeText(); };
@@ -543,20 +470,20 @@ std::vector<PicHandle> LayerNoise::specHandles()
     end.colour = colour();
     end.start = [this, e] {
         tx_ = e.x;
-        grab (hE);
+        held_[hE].grab();
     };
     end.drag = [this] (const DragInfo& d) {
         tx_ = clampD (tx_ + d.dx, xOfHz (kFreqLo), xOfHz (kFreqHi));
         double f = jsRound (hzOfX (tx_));
         if (std::abs (tx_ - xOfHz (freq_.plain())) < 7.0)
             f = freq_.plain();   // close to the node it snaps: no sweep
-        drive (hE, f);
+        held_[hE].drive (f);
     };
-    end.end = [this] (bool cancel) { finishDrag (cancel); };
-    end.dbl = [this] { put (freqEnd_, freq_.plain()); };
+    end.end = [this] (bool cancel) { finishDrag (held_, cancel); };
+    end.dbl = [this] { putValue (freqEnd_, freq_.plain()); };
     end.key = [this] (int lr, int, bool fine) {
         if (lr != 0)
-            put (freqEnd_, jsRound (clampD (freqEnd_.plain() * std::pow (2.0, lr * (fine ? 0.05 : 0.25)), kFreqLo, kFreqHi)));
+            putValue (freqEnd_, jsRound (clampD (freqEnd_.plain() * std::pow (2.0, lr * (fine ? 0.05 : 0.25)), kFreqLo, kFreqHi)));
     };
     end.hint = [this] { return "sweeps to " + PanelFilter::fmtHz (freqEnd_.plain()); };
 
@@ -573,19 +500,19 @@ std::vector<PicHandle> LayerNoise::timeHandles()
         a0_ = attack_.plain();
         h0_ = hold_.plain();
         d0_ = decay_.plain();
-        grab (hA);
-        grab (hH);
-        grab (hD);
-        grab (hS);
+        held_[hA].grab();
+        held_[hH].grab();
+        held_[hD].grab();
+        held_[hS].grab();
     };
     // the keys: a step of 2^(+-0.2) of the value (2^(+-0.05) with Shift), one more millisecond from 0
-    const auto keyOf = [this] (ParamBinding& b, double lo, double hi) {
-        return [this, &b, lo, hi] (int lr, int, bool fine) {
+    const auto keyOf = [] (ParamBinding& b, double lo, double hi) {
+        return [&b, lo, hi] (int lr, int, bool fine) {
             if (lr == 0)
                 return;
             const double v = b.plain();
             const double next = v <= 0.0 ? (lr > 0 ? 1.0 : 0.0) : v * std::pow (2.0, lr * (fine ? 0.05 : 0.2));
-            put (b, clampD (jsRound (next * 10.0) / 10.0, lo, hi));
+            putValue (b, clampD (jsRound (next * 10.0) / 10.0, lo, hi));
         };
     };
 
@@ -608,12 +535,12 @@ std::vector<PicHandle> LayerNoise::timeHandles()
         };
         A.drag = [this] (const DragInfo& di) {
             tx_ = clampD (tx_ + di.dx, 0.0, kWidth);
-            drive (hA, clampD (jsRound (msOfX (tx_) * 10.0) / 10.0, 0.1, 60.0));
+            held_[hA].drive (clampD (jsRound (msOfX (tx_) * 10.0) / 10.0, 0.1, 60.0));
         };
-        A.end = [this] (bool cancel) { finishDrag (cancel); };
+        A.end = [this] (bool cancel) { finishDrag (held_, cancel); };
         A.dbl = [this] { attack_.reset(); };
         A.key = keyOf (attack_, 0.1, 60.0);
-        A.hint = [this] { return "attack " + msText (attack_.plain()); };
+        A.hint = [this] { return "attack " + num::msText (attack_.plain()); };
         out.push_back (A);
 
         PicHandle H;
@@ -631,12 +558,12 @@ std::vector<PicHandle> LayerNoise::timeHandles()
         };
         H.drag = [this] (const DragInfo& di) {
             tx_ = clampD (tx_ + di.dx, 0.0, kWidth);
-            drive (hH, clampD (jsRound (msOfX (tx_) - a0_), 0.0, 200.0));
+            held_[hH].drive (clampD (jsRound (msOfX (tx_) - a0_), 0.0, 200.0));
         };
-        H.end = [this] (bool cancel) { finishDrag (cancel); };
+        H.end = [this] (bool cancel) { finishDrag (held_, cancel); };
         H.dbl = [this] { hold_.reset(); };
         H.key = keyOf (hold_, 0.0, 200.0);
-        H.hint = [this] { return "hold " + msText (hold_.plain()); };
+        H.hint = [this] { return "hold " + num::msText (hold_.plain()); };
         out.push_back (H);
 
         PicHandle D;
@@ -654,12 +581,12 @@ std::vector<PicHandle> LayerNoise::timeHandles()
         };
         D.drag = [this] (const DragInfo& di) {
             tx_ = clampD (tx_ + di.dx, 0.0, kWidth);
-            drive (hD, clampD (jsRound (msOfX (tx_) - a0_ - h0_), 2.0, 500.0));
+            held_[hD].drive (clampD (jsRound (msOfX (tx_) - a0_ - h0_), 2.0, 500.0));
         };
-        D.end = [this] (bool cancel) { finishDrag (cancel); };
+        D.end = [this] (bool cancel) { finishDrag (held_, cancel); };
         D.dbl = [this] { decay_.reset(); };
         D.key = keyOf (decay_, 2.0, 500.0);
-        D.hint = [this] { return "decay " + msText (decay_.plain()); };
+        D.hint = [this] { return "decay " + num::msText (decay_.plain()); };
         out.push_back (D);
     }
 
@@ -679,12 +606,12 @@ std::vector<PicHandle> LayerNoise::timeHandles()
     };
     S.drag = [this] (const DragInfo& di) {
         tx_ = clampD (tx_ + di.dx, 0.0, kWidth);
-        drive (hS, clampD (jsRound (msOfX (tx_)), 1.0, kSweepHi));
+        held_[hS].drive (clampD (jsRound (msOfX (tx_)), 1.0, kSweepHi));
     };
-    S.end = [this] (bool cancel) { finishDrag (cancel); };
+    S.end = [this] (bool cancel) { finishDrag (held_, cancel); };
     S.dbl = [this] { sweep_.reset(); };
     S.key = keyOf (sweep_, 1.0, kSweepHi);
-    S.hint = [this] { return "sweep " + msText (sweep_.plain()); };
+    S.hint = [this] { return "sweep " + num::msText (sweep_.plain()); };
     out.push_back (S);
     return out;
 }
@@ -695,38 +622,17 @@ void LayerNoise::drawSpectrum (juce::Graphics& g, PicCanvas& canvas)
 {
     const auto C = colour();
     const bool off = offInMix();
-    const float w = static_cast<float> (kWidth), top = static_cast<float> (kTop), base = static_cast<float> (kBase);
+    const float w = static_cast<float> (kWidth), base = static_cast<float> (kBase);
     const int type = std::clamp (juce::roundToInt (type_.plain()), 0, 2);
     const double f0 = freq_.plain(), q = q_.plain();
 
     // the grid: decades with the 1 of each lighter, the labels, the dB lines
-    for (double dec = 10.0; dec <= 10000.0; dec *= 10.0)
-        for (int m = 1; m <= 9; ++m)
-        {
-            const double f = dec * m;
-            if (f < 20.0 || f > 20000.0)
-                continue;
-            g.setColour (m == 1 ? grey::line2 : grey::line4);
-            vline (g, static_cast<int> (jsRound (xOfHz (f))), top, base);
-        }
+    spec::drawDecadeGrid (g, kAxes);
     g.setFont (mono (9.0f));
-    g.setColour (grey::t3);
-    label (g, "100", static_cast<float> (jsRound (xOfHz (100.0))), base + 12.0f, juce::Justification::centred);
-    label (g, "1k", static_cast<float> (jsRound (xOfHz (1000.0))), base + 12.0f, juce::Justification::centred);
-    label (g, "10k", static_cast<float> (jsRound (xOfHz (10000.0))), base + 12.0f, juce::Justification::centred);
-    label (g, "20", 0.0f, base + 12.0f, juce::Justification::centredLeft);
-    label (g, "20k", w, base + 12.0f, juce::Justification::centredRight);
-    for (int db : { 12, 0, -12, -24, -36 })
-    {
-        const int y = static_cast<int> (jsRound (yOfDb (db)));
-        g.setColour (db == 0 ? grey::dim : grey::line3);
-        hline (g, 0.0f, w, y);
-        g.setColour (juce::Colour (0xff444444));
-        label (g, juce::String (db > 0 ? "+" : "") + juce::String (db), w - 3.0f, static_cast<float> (y) + (db == 12 ? 7.0f : -7.0f) + 0.5f,
-               juce::Justification::centredRight);
-    }
+    spec::drawHzLabels (g, kAxes, grey::t3, kLabelBox);
+    spec::drawDbRows (g, kAxes, { 12, 0, -12, -24, -36 }, { grey::axis, kLabelBox, -7.0f, 7.0f, 0.5f });
     g.setColour (grey::line2);
-    hline (g, 0.0f, w, static_cast<int> (jsRound (base)));
+    draw::hline (g, 0.0f, w, static_cast<int> (jsRound (base)));
 
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (0, 0, kWidth, static_cast<int> (base) + 1);
@@ -734,36 +640,26 @@ void LayerNoise::drawSpectrum (juce::Graphics& g, PicCanvas& canvas)
 
     // the spectrum of the sound, grey (WaveView.specDb has its loudest place at -6 dB already)
     if (view_ != nullptr)
-    {
-        juce::Path p;
-        p.startNewSubPath (0.0f, base);
-        for (int i = 0; i <= 160; ++i)
-            p.lineTo (X (i), std::min (base, static_cast<float> (yOfDb (view_->specDb[static_cast<size_t> (i)]))));
-        p.lineTo (w, base);
-        p.closeSubPath();
-        g.setColour (juce::Colours::white.withAlpha (0.09f));
-        g.fillPath (p);
-    }
+        spec::fillSoundArea (g, kAxes, spec::kPoints, [this] (int i) { return static_cast<double> (view_->specDb[static_cast<size_t> (i)]); },
+                             juce::Colours::white, 0.09f);
 
     // the response, lifted so that its peak stands at the height of the ring
-    double raw[161], mx = -1e9;
-    for (int i = 0; i <= 160; ++i)
+    const auto& hz = spec::pointHzTable();
+    double raw[spec::kPoints], mx = -1e9;
+    for (int i = 0; i < spec::kPoints; ++i)
     {
-        raw[i] = responseDb (type, f0, q, pointHz (i));
+        raw[i] = responseDb (type, f0, q, hz[static_cast<size_t> (i)]);
         mx = std::max (mx, raw[i]);
     }
     const double pk = qToDb (q);
-    juce::Path curve, fill;
+    float ys[spec::kPoints];
+    for (int i = 0; i < spec::kPoints; ++i)
+        ys[i] = std::min (base, static_cast<float> (yOfDb (raw[i] - mx + pk)));
+    const juce::Path curve = draw::pathOf (spec::kPoints, [&] (int i) { return juce::Point<float> (X (i), ys[i]); });
+    juce::Path fill;
     fill.startNewSubPath (0.0f, base);
-    for (int i = 0; i <= 160; ++i)
-    {
-        const float y = std::min (base, static_cast<float> (yOfDb (raw[i] - mx + pk)));
-        if (i == 0)
-            curve.startNewSubPath (X (i), y);
-        else
-            curve.lineTo (X (i), y);
-        fill.lineTo (X (i), y);
-    }
+    for (int i = 0; i < spec::kPoints; ++i)
+        fill.lineTo (X (i), ys[i]);
     fill.lineTo (w, base);
     fill.closeSubPath();
     g.setColour (C.withAlpha (off ? 0.14f : 0.2f));
@@ -776,7 +672,7 @@ void LayerNoise::drawSpectrum (juce::Graphics& g, PicCanvas& canvas)
     else
     {
         const bool live = canvas.live();
-        glow_.draw (g, curve, C, live ? kIconLiveRecipe : kIconRecipe, mixKey ({ static_cast<double> (type), f0, q }), live ? 1 : 0);
+        glow_.draw (g, curve, C, live ? kIconLiveRecipe : kIconRecipe, num::cacheKey ({ static_cast<double> (type), f0, q }), live ? 1 : 0);
     }
 
     // the sweep: a dashed arc from the node to the end mark, with an arrow
@@ -790,19 +686,16 @@ void LayerNoise::drawSpectrum (juce::Graphics& g, PicCanvas& canvas)
         juce::Path arc;
         arc.startNewSubPath (n.x, n.y + 6.0f);
         arc.quadraticTo ((n.x + ex) * 0.5f, cy, ex, base - 14.0f);
-        juce::Path dashed;
-        const float dashes[] = { 3.0f, 3.0f };
-        juce::PathStrokeType (1.0f).createDashedStroke (dashed, arc, dashes, 2);
         const bool hot = canvas.hot (kEndId);
         g.setColour (light.withAlpha (hot ? 1.0f : 0.75f));
-        g.fillPath (dashed);
+        draw::dashedStroke (g, arc, 1.0f, { 3.0f, 3.0f });
         juce::Path tri;
         tri.addTriangle (ex, base - 11.0f, ex - 4.0f, base - 17.0f, ex + 4.0f, base - 17.0f);
         g.fillPath (tri);
     }
     g.setColour (juce::Colour (0xff7d7d7d));
     if (swept)
-        label (g, hzK (freqEnd_.plain()), ex, base + 16.0f, juce::Justification::centred);
+        draw::label (g, num::hzText (freqEnd_.plain(), false), ex, base + 16.0f, juce::Justification::centred, kLabelBox);
     if (off)
     {
         g.setFont (mono (9.0f));
@@ -824,13 +717,14 @@ void LayerNoise::drawTime (juce::Graphics& g, PicCanvas& canvas)
     {
         const int x = static_cast<int> (jsRound (xOfMs (t)));
         g.setColour (grey::line3);
-        vline (g, x, tt, tb);
-        g.setColour (juce::Colour (0xff444444));
+        draw::vline (g, x, tt, tb);
+        g.setColour (grey::axis);
         const auto just = t == 0 ? juce::Justification::centredLeft : t == 500 ? juce::Justification::centredRight : juce::Justification::centred;
-        label (g, t == 500 ? juce::String ("500 ms") : juce::String (t), t == 0 ? 0.0f : t == 500 ? w : static_cast<float> (x), tb + 6.0f, just);
+        draw::label (g, t == 500 ? juce::String ("500 ms") : juce::String (t), t == 0 ? 0.0f : t == 500 ? w : static_cast<float> (x), tb + 6.0f,
+                     just, kLabelBox);
     }
     g.setColour (grey::line2);
-    hline (g, 0.0f, w, static_cast<int> (tb));
+    draw::hline (g, 0.0f, w, static_cast<int> (tb));
 
     // the burst as it sounds: min / max per column of the noise stem on the square-root axis, the first `sweep` ms in the
     // colour of the start frequency fading to the colour of the end frequency
@@ -858,7 +752,7 @@ void LayerNoise::drawTime (juce::Graphics& g, PicCanvas& canvas)
                 }
                 hi = std::min (1.4f, hi / pk);
                 lo = std::max (-1.4f, lo / pk);
-                const float u = x <= xs ? std::min (1.0f, static_cast<float> (x) / std::max (xs, 8.0f)) : 1.0f;
+                const float u = static_cast<float> (x) <= xs ? std::min (1.0f, static_cast<float> (x) / std::max (xs, 8.0f)) : 1.0f;
                 g.setColour (c1.interpolatedWith (c2, u).withAlpha (off ? 0.45f : 0.9f));
                 g.fillRect (static_cast<float> (x), mid - hi * amp, 1.0f, std::max (1.0f, (hi - lo) * amp));
             }
@@ -892,7 +786,7 @@ void LayerNoise::drawTime (juce::Graphics& g, PicCanvas& canvas)
     const bool hot = canvas.hot (kSweepId);
     g.setColour (hot ? grey::t1 : juce::Colour (0xff7d7d7d));
     const bool right = xs > w - 70.0f;
-    const juce::String txt = "sweep " + msText (s);
+    const juce::String txt = "sweep " + num::msText (s);
     g.drawText (txt, juce::Rectangle<float> (right ? xs - 8.0f - 110.0f : xs + 8.0f, tt - 2.0f, 110.0f, 12.0f),
                 right ? juce::Justification::centredRight : juce::Justification::centredLeft, false);
 }

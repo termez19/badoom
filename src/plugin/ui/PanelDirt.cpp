@@ -6,22 +6,19 @@
 
 #include "core/dirt/dirt.h"
 #include "core/ui_math.h"
+#include "plugin/ui/DrawUtil.h"
 #include "plugin/ui/Glyphs.h"
 #include "plugin/ui/Theme.h"
+#include "plugin/ui/UiNum.h"
 
 namespace bd::plugin::ui
 {
 
 namespace
 {
-    // S:188: drop-shadow(0 0 3px C) drop-shadow(0 0 8px C at 70 %) of a glyph stroke (as ModeRow).
-    constexpr GlowRecipe kCellGlow { { { { 8.0f, 1.3f, 0.7f, 0.0f }, { 3.0f, 1.3f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 0.0f } } }, 2 };
-
-    juce::Font nameFont() { return mono (11.0f).withExtraKerningFactor (0.06f); }
-
-    double clampD (double v, double lo, double hi) noexcept { return v < lo ? lo : v > hi ? hi : v; }
+    // Not ui::clampD (UiNum.h): this one passes NaN and -0.0 through unchanged, min/max turns them into lo.
+    double clampKeep (double v, double lo, double hi) noexcept { return v < lo ? lo : v > hi ? hi : v; }
     int jsRoundI (double v) noexcept { return static_cast<int> (std::floor (v + 0.5)); }   // Math.round
-    std::uint64_t mixKey (std::uint64_t h, std::uint64_t v) noexcept { return (h ^ v) * 0x100000001b3ull; }
     std::uint64_t bitsOf (double v) noexcept
     {
         std::uint64_t b = 0;
@@ -41,77 +38,12 @@ namespace
     };
 
     const char* const kFineNames[5] = { "tone", "bite", "bias", "break", "low" };   // DNM: breakup = 'break', sub = 'low' (S:1786)
-    const juce::Colour kLineBase { 0xff444444 };                                    // .pro2 (S:194)
 
     juce::String signedPct (double v, bool signedKey)
     {
         const int t = jsRoundI (v * 100.0);
         return juce::String (signedKey && t > 0 ? "+" : "") + juce::String (t);
     }
-
-    void hl (juce::Graphics& g, float x0, float x1, float y, float w = 1.0f) { g.drawLine (x0, y, x1, y, w); }
-    void vl (juce::Graphics& g, float x, float y0, float y1, float w = 1.0f) { g.drawLine (x, y0, x, y1, w); }
-}
-
-// ---- ParamGesture -----------------------------------------------------------------------------------------------------
-
-void ParamGesture::touch (ParamBinding& b)
-{
-    for (const auto& it : items_)
-        if (it.b == &b)
-            return;
-    b.begin();
-    items_.push_back ({ &b, b.plain() });
-}
-
-void ParamGesture::finish (bool cancel)
-{
-    for (auto& it : items_)
-    {
-        if (cancel)
-            it.b->set (it.start);
-        it.b->end();
-    }
-    items_.clear();
-}
-
-// ---- helpers ----------------------------------------------------------------------------------------------------------
-
-void drawNeonCurve (juce::Graphics& g, GlowCache& cache, const juce::Path& path, juce::Colour c, bool live, bool off, float alpha,
-                    std::uint64_t key)
-{
-    if (path.isEmpty())
-        return;
-    if (off)   // S:1670: a plain grey line
-    {
-        g.setColour (juce::Colour (0xff5a5a5a));
-        g.strokePath (path, juce::PathStrokeType (1.0f));
-        return;
-    }
-    cache.draw (g, path, c, live ? kIconLiveRecipe : kIconRecipe, key, alpha);
-}
-
-std::vector<juce::String> wrapWords (const juce::String& text, const juce::Font& font, float width)
-{
-    std::vector<juce::String> lines;
-    juce::StringArray words;
-    words.addTokens (text, " ", "");
-    words.removeEmptyStrings();
-    juce::String cur;
-    for (auto w : words)
-    {
-        const auto next = cur.isEmpty() ? w : cur + " " + w;
-        if (cur.isNotEmpty() && juce::GlyphArrangement::getStringWidth (font, next) > width)
-        {
-            lines.push_back (cur);
-            cur = w;
-        }
-        else
-            cur = next;
-    }
-    if (cur.isNotEmpty())
-        lines.push_back (cur);
-    return lines;
 }
 
 // ---- ChoiceGrid -------------------------------------------------------------------------------------------------------
@@ -127,7 +59,7 @@ void ChoiceGrid::setCells (std::vector<Cell> c)
 {
     cells_ = std::move (c);
     nameW_.assign (cells_.size(), 0.0f);
-    const auto font = nameFont();
+    const auto font = modeNameFont();
     for (size_t i = 0; i < cells_.size(); ++i)
         nameW_[i] = juce::GlyphArrangement::getStringWidth (font, cells_[i].name);
     selected_ = hover_ = pressed_ = -1;
@@ -237,13 +169,13 @@ void ChoiceGrid::paint (juce::Graphics& g)
             juce::Path glyph (cell.glyph);
             glyph.applyTransform (juce::AffineTransform::translation (static_cast<float> (b.getX()), gy));
             if (on && ! cell.dim && ! glyph.isEmpty())
-                glow_.draw (g, glyph, ink, kCellGlow, (static_cast<std::uint64_t> (gen_) << 8) | static_cast<std::uint64_t> (i));
+                glow_.draw (g, glyph, ink, recipe::cell, (static_cast<std::uint64_t> (gen_) << 8) | static_cast<std::uint64_t> (i));
             g.setColour (ink);
             g.strokePath (glyph, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
         g.setColour (nm);
-        g.setFont (nameFont());
+        g.setFont (modeNameFont());
         g.drawText (cell.name, b.getX() + glyphW_ + nameGap_, b.getY(), static_cast<int> (std::ceil (nameW_[static_cast<size_t> (i)])) + 2,
                     kCellH, juce::Justification::centredLeft, false);
     }
@@ -348,7 +280,7 @@ dirt::Character PanelDirt::character() const
     return static_cast<dirt::Character> (std::clamp (jsRoundI (char_.plain()), 0, dirt::kCharacterCount - 1));
 }
 
-double PanelDirt::amount() const { return clampD (amount_.plain() / 100.0, 0.0, 1.0); }
+double PanelDirt::amount() const { return clampKeep (amount_.plain() / 100.0, 0.0, 1.0); }
 bool PanelDirt::fineOn() const { return fine_.plain() >= 0.5; }
 
 std::array<double, 5> PanelDirt::characterDefaults() const
@@ -616,7 +548,7 @@ void PanelDirt::setCharacter (int index)
 
 void PanelDirt::setAmount (double v)
 {
-    v = clampD (std::round (v * 1000.0) / 1000.0, 0.0, 1.0);
+    v = clampKeep (std::round (v * 1000.0) / 1000.0, 0.0, 1.0);
     gesture_.touch (amount_);
     amount_.set (v * 100.0);
 }
@@ -652,7 +584,7 @@ void PanelDirt::ensureFine()
 void PanelDirt::setFine (Key k, double v)
 {
     ensureFine();
-    v = clampD (std::round (v * 100.0) / 100.0, k == kTone ? -1.0 : 0.0, 1.0);
+    v = clampKeep (std::round (v * 100.0) / 100.0, k == kTone ? -1.0 : 0.0, 1.0);
     auto& b = fineBinding (k);
     gesture_.touch (b);
     b.set (v);
@@ -733,7 +665,7 @@ void PanelDirt::amountMove (float y, bool shift)
         return;
     amtLastY_ = y;
     const double k = shift ? PicCanvas::kShiftK : 1.0;
-    amtDrag_ = clampD (amtDrag_ - dy * k * 0.005, 0.0, 1.0);   // 200 px = 0..100
+    amtDrag_ = clampKeep (amtDrag_ - dy * k * 0.005, 0.0, 1.0);   // 200 px = 0..100
     if (! amtMoved_)
     {
         amtMoved_ = true;
@@ -864,13 +796,13 @@ std::vector<PicHandle> PanelDirt::makeHandles (int sq)
     {
         if (d.dx != 0.0f)
         {
-            dragA_ = clampD (dragA_ + d.dx, G::lo, G::hi);
+            dragA_ = clampKeep (dragA_ + d.dx, G::lo, G::hi);
             const double u = (dragA_ - G::lo) / G::span;
             setFine (kx, sq == 0 ? u * 2.0 - 1.0 : u);
         }
         if (d.dy != 0.0f)
         {
-            dragB_ = clampD (dragB_ + d.dy, G::lo, G::hi);
+            dragB_ = clampKeep (dragB_ + d.dy, G::lo, G::hi);
             setFine (ky, 1.0 - (dragB_ - G::lo) / G::span);
         }
     };
@@ -890,12 +822,10 @@ namespace
 {
     void dashed (juce::Graphics& g, juce::Point<float> a, juce::Point<float> b)
     {
-        juce::Path line, out;
+        juce::Path line;
         line.startNewSubPath (a);
         line.lineTo (b);
-        const float dl[2] = { 2.0f, 3.0f };
-        juce::PathStrokeType (1.0f).createDashedStroke (out, line, dl, 2);
-        g.fillPath (out);
+        draw::dashedStroke (g, line, 1.0f, { 2.0f, 3.0f });
     }
 
     // a word inside a square; rotate = quarter turns (-1 reads upwards, +1 downwards)
@@ -918,7 +848,7 @@ void PanelDirt::paintSquare (juce::Graphics& g, PicCanvas& c, int sq)
 
     g.setColour (juce::Colour (0xff030303));
     g.fillRect (0.0f, 0.0f, S, S);
-    g.setColour (juce::Colour (hot ? 0xff3a3a3a : 0xff262626));
+    g.setColour (hot ? grey::lineHi : grey::line);
     g.drawRect (0.0f, 0.0f, S, S, 1.0f);
     g.setColour (juce::Colour (0xff161616));
     g.fillRect (1.0f, G::cy, S - 2.0f, 1.0f);
@@ -935,7 +865,7 @@ void PanelDirt::paintSquare (juce::Graphics& g, PicCanvas& c, int sq)
             const long i = uimath::kGlyphPeriod * 2 + static_cast<long> (jsRoundI (static_cast<double> (j) / N * uimath::kGlyphPeriod * 2));
             const double cl = 0.9 * std::sin (2.0 * 3.141592653589793 * static_cast<double> (i) / uimath::kGlyphPeriod);
             const float yc = static_cast<float> (G::cy - cl * G::amp);
-            const float yr = static_cast<float> (G::cy - clampD (y[static_cast<size_t> (j)], -1.03, 1.03) * G::amp);
+            const float yr = static_cast<float> (G::cy - clampKeep (y[static_cast<size_t> (j)], -1.03, 1.03) * G::amp);
             if (j == 0)
             {
                 clean.startNewSubPath (x, yc);
@@ -955,8 +885,8 @@ void PanelDirt::paintSquare (juce::Graphics& g, PicCanvas& c, int sq)
         for (int j = 0; j <= N; ++j)
         {
             const float x = static_cast<float> (G::x0 + static_cast<double> (j) / N * G::w);
-            const float yc = static_cast<float> (G::cy - clampD (k.clean[static_cast<size_t> (j)], -1.03, 1.03) * G::amp);
-            const float yr = static_cast<float> (G::cy - clampD (k.dirt[static_cast<size_t> (j)], -1.03, 1.03) * G::amp);
+            const float yc = static_cast<float> (G::cy - clampKeep (k.clean[static_cast<size_t> (j)], -1.03, 1.03) * G::amp);
+            const float yr = static_cast<float> (G::cy - clampKeep (k.dirt[static_cast<size_t> (j)], -1.03, 1.03) * G::amp);
             if (j == 0)
             {
                 clean.startNewSubPath (x, yc);
@@ -969,13 +899,13 @@ void PanelDirt::paintSquare (juce::Graphics& g, PicCanvas& c, int sq)
             }
         }
     }
-    g.setColour (juce::Colour (0xff3a3a3a));
+    g.setColour (grey::lineHi);
     g.strokePath (clean, juce::PathStrokeType (1.0f));
 
     std::uint64_t key = 0x9e3779b97f4a7c15ull + static_cast<std::uint64_t> (sq);
     for (double q : { amount() > 0 ? amount() : lastAmount_, v[0], v[1], v[2], v[3], v[4], static_cast<double> (static_cast<int> (character())) })
-        key = mixKey (key, bitsOf (q));
-    drawNeonCurve (g, sq == 0 ? glowA_ : glowB_, real, C, live, off, 1.0f, key);
+        key = num::cacheKeyStep (key, bitsOf (q));
+    drawNeon (g, sq == 0 ? glowA_ : glowB_, real, C, live, off, 1.0f, key);
 
     // the guides through the node
     const float nx = static_cast<float> (G::lo + (sq == 0 ? (v[kTone] + 1.0) / 2.0 : v[kBreakup]) * G::span);
@@ -986,7 +916,7 @@ void PanelDirt::paintSquare (juce::Graphics& g, PicCanvas& c, int sq)
 
     // the words on the four sides
     g.setFont (mono (9.0f));
-    g.setColour (juce::Colour (0xff6a6a6a));
+    g.setColour (grey::offHandle);
     word (g, sq == 0 ? "lopsided" : "the whole note", S / 2, 8.0f, 0);
     word (g, sq == 0 ? "even" : "just the attack", S / 2, S - 8.0f, 0);
     word (g, sq == 0 ? "dark" : "holds", 6.0f, S / 2, -1);
@@ -1001,7 +931,7 @@ void PanelDirt::paintContent (juce::Graphics& g, juce::Rectangle<int> /*area*/)
         const auto font = mono (10.0f);
         g.setFont (font);
         g.setColour (grey::t3);
-        const auto lines = wrapWords (blurbShown(), font, static_cast<float> (r.getWidth()));
+        const auto lines = draw::wrapWords (font, blurbShown(), static_cast<float> (r.getWidth()), true);
         for (size_t i = 0; i < lines.size() && i < 2; ++i)
             g.drawText (lines[i], r.getX(), r.getY() + static_cast<int> (i) * 14, r.getWidth(), 14, juce::Justification::centredLeft, false);
     }
@@ -1023,7 +953,7 @@ void PanelDirt::paintContent (juce::Graphics& g, juce::Rectangle<int> /*area*/)
             if (! first)
                 x += gap;
             first = false;
-            g.setColour (sp.state == 2 ? grey::t1 : sp.state == 1 ? grey::t2 : kLineBase);
+            g.setColour (sp.state == 2 ? grey::t1 : sp.state == 1 ? grey::t2 : grey::axis);   // .pro2 (S:194)
             const float w = juce::GlyphArrangement::getStringWidth (font, sp.text);
             g.drawText (sp.text, juce::Rectangle<float> (x, static_cast<float> (r.getY()), w + 2.0f, static_cast<float> (r.getHeight())),
                         juce::Justification::centredLeft, false);

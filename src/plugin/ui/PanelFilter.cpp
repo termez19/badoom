@@ -7,6 +7,9 @@
 
 #include "core/master/master_dsp.h"
 #include "core/ui_math.h"
+#include "plugin/ui/DrawUtil.h"
+#include "plugin/ui/Gesture.h"
+#include "plugin/ui/SpecFrame.h"
 #include "plugin/ui/Theme.h"
 #include "plugin/ui/UiNum.h"
 
@@ -18,7 +21,8 @@ namespace
     constexpr const char* kGap = "   ";   // GAPTXT (S:714)
     constexpr const char* kBlurb = "grab the node: left or right = cutoff, up or down = resonance";   // FBL (S:1598)
 
-    // JS Math.round
+    // The picture's frame (S:1549): the axes of the shared spectrum frame.
+    constexpr spec::Axes kAxes { 0, PanelFilter::kT, PanelFilter::kPicW, PanelFilter::kB, PanelFilter::kTopDb, PanelFilter::kBotDb };
 
     // JS toFixed (2): a tie of an exactly representable value (x.125, x.375 ...) rounds away from zero.
     juce::String toFixed2 (double x)
@@ -45,79 +49,13 @@ namespace
             return { juce::String (static_cast<int> (jsRound (f))), "Hz" };
         return { juce::String (bd::uimath::toFixed (f, 1)), "Hz" };
     }
-
-    std::uint64_t mixKey (std::initializer_list<double> values)
-    {
-        std::uint64_t h = 1469598103934665603ull;
-        for (double v : values)
-        {
-            std::uint64_t b = 0;
-            std::memcpy (&b, &v, sizeof b);
-            h = (h ^ b) * 1099511628211ull;
-            h ^= h >> 29;
-        }
-        return h;
-    }
-
-    const std::vector<double>& pointsHz()   // FGQ (S:1550)
-    {
-        static const std::vector<double> q = [] {
-            std::vector<double> v (PanelFilter::kPoints);
-            for (int i = 0; i < PanelFilter::kPoints; ++i)
-                v[static_cast<size_t> (i)] = 20.0 * std::pow (1000.0, i / 160.0);
-            return v;
-        }();
-        return q;
-    }
-
-    // The page's glow of this curve (S:1645): halo .25, glow .6, core mixWhite .35; no halo under a hand.
-    constexpr GlowRecipe kRest { { { { 18.0f, 4.0f, 0.25f, 0.0f }, { 8.0f, 2.2f, 0.6f, 0.0f }, { 3.0f, 1.3f, 1.0f, 0.35f } } }, 3 };
-    constexpr GlowRecipe kLive { { { { 8.0f, 2.2f, 0.6f, 0.0f }, { 3.0f, 1.3f, 1.0f, 0.35f }, { 0.0f, 0.0f, 0.0f, 0.0f } } }, 2 };
-
-    void label (juce::Graphics& g, const juce::String& s, float x, float yMid, juce::Justification j)
-    {
-        constexpr float w = 80.0f;
-        const float left = j == juce::Justification::right ? x - w : j == juce::Justification::centred ? x - w * 0.5f : x;
-        g.drawText (s, juce::Rectangle<float> (left, yMid - 6.0f, w, 12.0f), j == juce::Justification::right ? juce::Justification::centredRight : j == juce::Justification::centred ? juce::Justification::centred : juce::Justification::centredLeft,
-                    false);
-    }
-
-    void vline (juce::Graphics& g, int x, float y0, float y1) { g.fillRect (static_cast<float> (x), y0, 1.0f, y1 - y0); }
-    void hline (juce::Graphics& g, float x0, float x1, int y) { g.fillRect (x0, static_cast<float> (y), x1 - x0, 1.0f); }
-}
-
-// ---- GlowSlot -------------------------------------------------------------------------------------------------------
-
-void GlowSlot::draw (juce::Graphics& g, const juce::Path& path, juce::Colour c, const GlowRecipe& r, std::uint64_t key, int recipeId)
-{
-    if (path.isEmpty())
-        return;
-    const float scale = static_cast<float> (g.getInternalContext().getPhysicalPixelScaleFactor());
-    const int milli = juce::roundToInt (scale * 1000.0f);
-    if (! valid_ || key != key_ || c.getARGB() != argb_ || milli != scaleMilli_ || recipeId != recipeId_)
-    {
-        img_ = GlowCache::bake (path, c, r, scale);
-        key_ = key;
-        argb_ = c.getARGB();
-        scaleMilli_ = milli;
-        recipeId_ = recipeId;
-        valid_ = img_.image.isValid();
-        token_.set (img_.bytes());
-        ++bakes_;
-    }
-    if (! valid_)
-        return;
-    g.drawImageTransformed (img_.image,
-                            juce::AffineTransform::scale (1.0f / scale).translated (static_cast<float> (img_.origin.x) / scale,
-                                                                                   static_cast<float> (img_.origin.y) / scale),
-                            false);
 }
 
 // ---- the page's maths -----------------------------------------------------------------------------------------------
 
-double PanelFilter::xOfHz (double hz) { return std::log (hz / 20.0) / std::log (1000.0) * kPicW; }   // S:1549 fgX
+double PanelFilter::xOfHz (double hz) { return kAxes.xOfHz (hz); }   // S:1549 fgX
 double PanelFilter::hzOfX (double x) { return 20.0 * std::pow (1000.0, clampD (x / kPicW, 0.0, 1.0)); }   // fgHz
-double PanelFilter::yOfDb (double db) { return kT + (kTopDb - db) / (kTopDb - kBotDb) * (kB - kT); }   // fgY
+double PanelFilter::yOfDb (double db) { return kAxes.yOfDb (db); }   // fgY
 double PanelFilter::dbOfY (double y) { return kTopDb - (y - kT) / (kB - kT) * (kTopDb - kBotDb); }   // fgDb
 
 double PanelFilter::peakDb (int slope, double res)   // S:1553
@@ -190,17 +128,11 @@ juce::Path PanelFilter::glyphPath (double amount, int slope, double res, bool ke
     f.keepSub = keepSub;
     const auto db = bd::uimath::filterResponseDb (f, fq);
     const double y0 = h * 0.28, k = h * 0.58 / 24;
-    juce::Path p;
-    for (int i = 0; i < 41; ++i)
-    {
+    return draw::pathOf (41, [&] (int i) {
         const float x = static_cast<float> (1 + i / 40.0 * (w - 2));
         const float y = static_cast<float> (clampD (y0 - db[static_cast<size_t> (i)] * k, 1.0, h - 1.5));
-        if (i == 0)
-            p.startNewSubPath (x, y);
-        else
-            p.lineTo (x, y);
-    }
-    return p;
+        return juce::Point<float> (x, y);
+    });
 }
 
 // ---- the panel ------------------------------------------------------------------------------------------------------
@@ -320,7 +252,8 @@ const std::vector<double>& PanelFilter::responseDb (const Values& v)
         f.slope = v.slope;
         f.res = v.res;
         f.keepSub = v.keepSub;
-        db_ = bd::uimath::filterResponseDb (f, pointsHz());
+        static const std::vector<double> hz (spec::pointHzTable().begin(), spec::pointHzTable().end());   // FGQ (S:1550)
+        db_ = bd::uimath::filterResponseDb (f, hz);
         dbFor_ = v;
     }
     return db_;
@@ -330,9 +263,7 @@ const std::vector<double>& PanelFilter::responseDb (const Values& v)
 
 void PanelFilter::putAmount (double a)
 {
-    amount_.begin();
-    amount_.set (a);
-    amount_.end();
+    putValue (amount_, a);
 }
 
 void PanelFilter::setLowPass (bool lp)   // S:1575-1579
@@ -379,18 +310,14 @@ void PanelFilter::pick (int i)
             const int want = i == 2 ? 12 : 24;
             if (want != v.slope)
             {
-                slope_.begin();
-                slope_.set (want == 24 ? 1.0 : 0.0);
-                slope_.end();
+                putValue (slope_, want == 24 ? 1.0 : 0.0);
             }
             break;
         }
         case 4:
             if (! lowPass())   // dim on a low-pass: a click does nothing (S:1604)
             {
-                keepSub_.begin();
-                keepSub_.set (v.keepSub ? 0.0 : 1.0);
-                keepSub_.end();
+                putValue (keepSub_, v.keepSub ? 0.0 : 1.0);
             }
             break;
         default: break;
@@ -405,9 +332,7 @@ void PanelFilter::arrow (int lr, int ud, bool shift)   // S:1652-1654
     if (ud != 0)
     {
         const double r = clampD (jsRound ((v.res + ud * (shift ? 0.01 : 0.05)) * 100.0) / 100.0, 0.0, 0.9);
-        res_.begin();
-        res_.set (r);
-        res_.end();
+        putValue (res_, r);
     }
     else if (lr != 0)
     {
@@ -478,38 +403,15 @@ void PanelFilter::drawPicture (juce::Graphics& g, PicCanvas& canvas)
     const auto colour = colourOf (Setting::filter);
     const bool off = v.amount == 0.0;
     const bool live = canvas.live();
-    const float w = static_cast<float> (kPicW), top = static_cast<float> (kT), bot = static_cast<float> (kB);
+    const float w = static_cast<float> (kPicW), bot = static_cast<float> (kB);
 
-    // decade grid: the 1 of each decade lighter (S:1614)
-    for (double dec = 10.0; dec <= 10000.0; dec *= 10.0)
-        for (int m = 1; m <= 9; ++m)
-        {
-            const double f = dec * m;
-            if (f < 20.0 || f > 20000.0)
-                continue;
-            g.setColour (m == 1 ? grey::line2 : grey::line4);
-            vline (g, static_cast<int> (jsRound (xOfHz (f))), top, bot);
-        }
-
+    // decade grid: the 1 of each decade lighter (S:1614), the Hz captions and the dB rows
+    spec::drawDecadeGrid (g, kAxes);
     g.setFont (mono (9.0f));
-    g.setColour (grey::t3);
-    constexpr double kLabelHz[] = { 100.0, 1000.0, 10000.0 };
-    constexpr const char* kLabelTxt[] = { "100", "1k", "10k" };
-    for (int i = 0; i < 3; ++i)
-        label (g, kLabelTxt[i], static_cast<float> (jsRound (xOfHz (kLabelHz[i]))), bot + 12.0f, juce::Justification::centred);
-    label (g, "20", 0.0f, bot + 12.0f, juce::Justification::left);
-    label (g, "20k", w, bot + 12.0f, juce::Justification::right);
-
-    for (int db : { 12, 0, -12, -24, -36 })
-    {
-        const int y = static_cast<int> (jsRound (yOfDb (db)));
-        g.setColour (db == 0 ? grey::dim : grey::line3);
-        hline (g, 0.0f, w, y);
-        g.setColour (juce::Colour (0xff444444));
-        label (g, juce::String (db > 0 ? "+" : "") + juce::String (db), w - 3.0f, static_cast<float> (y) + 0.5f - 7.0f, juce::Justification::right);
-    }
+    spec::drawHzLabels (g, kAxes, grey::t3, { 80.0f, 12.0f, 6.0f });
+    spec::drawDbRows (g, kAxes, { 12, 0, -12, -24, -36 }, { grey::axis, { 80.0f, 12.0f, 6.0f }, -7.0f, -7.0f, 0.5f });
     g.setColour (grey::line2);
-    hline (g, 0.0f, w, static_cast<int> (jsRound (bot)));
+    draw::hline (g, 0.0f, w, static_cast<int> (jsRound (bot)));
 
     // the clipped part: spectrum areas and the curve
     const juce::Graphics::ScopedSaveState state (g);
@@ -521,43 +423,28 @@ void PanelFilter::drawPicture (juce::Graphics& g, PicCanvas& canvas)
     if (view_ != nullptr)
     {
         // WaveView.specDb has the page's -6 dB shift in already (its loudest place is -6).
-        auto area = [&] (auto fn, juce::Colour col, float alpha) {
-            juce::Path p;
-            p.startNewSubPath (0.0f, bot);
-            for (int i = 0; i <= 160; ++i)
-                p.lineTo (X (i), std::min (bot, static_cast<float> (yOfDb (fn (i)))));
-            p.lineTo (w, bot);
-            p.closeSubPath();
-            g.setColour (col.withAlpha (alpha));
-            g.fillPath (p);
-        };
         const auto& sp = view_->specDb;
-        area ([&] (int i) { return static_cast<double> (sp[static_cast<size_t> (i)]); }, juce::Colours::white, 0.09f);
+        spec::fillSoundArea (g, kAxes, spec::kPoints, [&] (int i) { return static_cast<double> (sp[static_cast<size_t> (i)]); }, juce::Colours::white, 0.09f);
         if (! off)
-            area ([&] (int i) { return static_cast<double> (sp[static_cast<size_t> (i)]) + db[static_cast<size_t> (i)]; }, colour, 0.3f);
+            spec::fillSoundArea (g, kAxes, spec::kPoints, [&] (int i) { return static_cast<double> (sp[static_cast<size_t> (i)]) + db[static_cast<size_t> (i)]; }, colour,
+                                 0.3f);
     }
 
-    juce::Path curve;
-    for (int i = 0; i <= 160; ++i)
-    {
-        const float y = std::min (bot + 6.0f, static_cast<float> (yOfDb (db[static_cast<size_t> (i)])));
-        if (i == 0)
-            curve.startNewSubPath (X (i), y);
-        else
-            curve.lineTo (X (i), y);
-    }
+    const juce::Path curve = draw::pathOf (spec::kPoints, [&] (int i) {
+        return juce::Point<float> (X (i), std::min (bot + 6.0f, static_cast<float> (yOfDb (db[static_cast<size_t> (i)]))));
+    });
 
     if (off)
     {
-        g.setColour (juce::Colour (0xff5a5a5a));
+        g.setColour (grey::offLine);
         g.strokePath (curve, juce::PathStrokeType (1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
     else
     {
         const auto n = nodePos();
         g.setColour (colour.withAlpha (0.3f));
-        vline (g, static_cast<int> (jsRound (n.x)), n.y, bot);
-        glow_.draw (g, curve, colour, live ? kLive : kRest, mixKey ({ v.amount, static_cast<double> (v.slope), v.res, v.keepSub ? 1.0 : 0.0 }),
+        draw::vline (g, static_cast<int> (jsRound (n.x)), n.y, bot);
+        glow_.draw (g, curve, colour, live ? recipe::panelLive : recipe::panelRest, num::cacheKey ({ v.amount, static_cast<double> (v.slope), v.res, v.keepSub ? 1.0 : 0.0 }),
                     live ? 1 : 0);
     }
 }

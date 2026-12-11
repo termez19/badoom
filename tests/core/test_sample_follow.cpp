@@ -13,6 +13,11 @@
 #include "core/sample.h"
 #include "core/sound.h"
 #include "core/sound_spec.h"
+#include "support/bits.h"
+#include "support/spec_helpers.h"
+
+using bd::test::parseOk;
+using bd::test::sameBits;
 
 namespace {
 
@@ -33,17 +38,6 @@ bd::SoundSpec sampleSpec(const std::shared_ptr<const bd::LayerSample>& smp, bool
     s.layer.hit.level = 1;
     s.layer.hit.follow = follow;
     return s;
-}
-
-bool sameBits(const std::vector<float>& a, const std::vector<float>& b) {
-    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
-}
-
-bd::json::Value parsed(const std::string& t) {
-    std::string err;
-    bd::json::Value v = bd::json::parse(t, err);
-    REQUIRE(err.empty());
-    return v;
 }
 
 // Frequency of the strongest bin of a direct DFT scan (Hann window), step 2 Hz.
@@ -74,9 +68,9 @@ TEST_CASE("sample_follow_spec_json", "[sample_follow]") {
     s.layer.hit.follow = true;
     const std::string on = bd::json::write(bd::toJson(s));
     CHECK(on.find("\"follow\":true") != std::string::npos);
-    CHECK(bd::fromJson(parsed(on)).layer.hit.follow);
-    CHECK_FALSE(bd::fromJson(parsed(off)).layer.hit.follow);
-    CHECK(bd::json::write(bd::toJson(bd::fromJson(parsed(on)))) == on);
+    CHECK(bd::fromJson(parseOk(on)).layer.hit.follow);
+    CHECK_FALSE(bd::fromJson(parseOk(off)).layer.hit.follow);
+    CHECK(bd::json::write(bd::toJson(bd::fromJson(parseOk(on)))) == on);
     // the cache key follows the switch
     CHECK(bd::preMasterKey(bd::factory808()) != bd::preMasterKey(s));
     // a JSON without the key (an old project) = off; a wrong type = off
@@ -88,10 +82,10 @@ TEST_CASE("sample_follow_spec_json", "[sample_follow]") {
         t.erase(p, k.size());
         return t;
     }();
-    CHECK_FALSE(bd::fromJson(parsed(noKey)).layer.hit.follow);
+    CHECK_FALSE(bd::fromJson(parseOk(noKey)).layer.hit.follow);
     std::string bad = off;
     bad.replace(bad.find("\"follow\":false"), 14, "\"follow\":1");
-    CHECK_FALSE(bd::fromJson(parsed(bad)).layer.hit.follow);
+    CHECK_FALSE(bd::fromJson(parseOk(bad)).layer.hit.follow);
 }
 
 TEST_CASE("sample_follow_semi0_equals_off_bit_for_bit", "[sample_follow]") {

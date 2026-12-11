@@ -12,49 +12,24 @@ namespace {
 
 using jsval::clamp;
 using jsval::num;
-
-const json::Value* child(const json::Value* parent, std::string_view key) {
-    return parent != nullptr && parent->isObject() ? parent->find(key) : nullptr;
-}
-// An object section of the raw input (a non-object counts as missing).
-const json::Value* section(const json::Value* parent, std::string_view key) {
-    const json::Value* v = child(parent, key);
-    return v != nullptr && v->isObject() ? v : nullptr;
-}
+using jsval::child;
+using jsval::pick;
+using jsval::section;
 
 // kick.js:162-169
 std::vector<Dot> cleanPoints(const json::Value* pts, std::string_view key, double lo, double hi, double len,
                              const std::vector<Dot>& def) {
-    std::vector<Dot> out;
     if (pts == nullptr || !pts->isArray() || pts->items().size() < 2) {
-        out = def;
-        for (Dot& d : out) {
+        std::vector<std::pair<Dot, bool>> tmp;
+        for (Dot d : def) {
             d.t = clamp(d.t, 0, len);
             d.v = clamp(d.v, lo, hi);
             d.c = clamp(d.c, -1, 1);
+            tmp.emplace_back(d, false);
         }
-    } else {
-        for (const json::Value& p : pts->items()) {
-            Dot d;
-            d.t = clamp(num(child(&p, "t"), 0), 0, len);
-            d.v = clamp(num(child(&p, key), lo), lo, hi);
-            d.c = clamp(num(child(&p, "c"), 0), -1, 1);
-            out.push_back(d);
-        }
+        return finishDots(std::move(tmp));
     }
-    std::stable_sort(out.begin(), out.end(), [](const Dot& a, const Dot& b) { return a.t < b.t; });
-    if (out.size() > 8) out.resize(8);
-    out[0].t = 0;
-    return out;
-}
-
-template <class E, std::size_t N>
-E pick(const json::Value* v, const char* const (&names)[N], E def) {
-    const std::string* s = jsval::strOf(v);
-    if (s == nullptr) return def;
-    for (std::size_t i = 0; i < N; ++i)
-        if (*s == names[i]) return static_cast<E>(i);
-    return def;
+    return readDots(*pts, key, lo, hi, len, false);
 }
 
 constexpr const char* kWaves[] = {"sine", "triangle", "saw", "square"};
@@ -66,19 +41,50 @@ constexpr const char* kNoiseTypes[] = {"lp", "bp", "hp"};
 
 Dot dot(double t, double v, double c) { return Dot{t, v, c}; }
 
-json::Value dotsJson(const std::vector<Dot>& dots, const char* key) {
+}  // namespace
+
+std::vector<Dot> finishDots(std::vector<std::pair<Dot, bool>> tmp, int* holdOut) {
+    if (holdOut != nullptr) *holdOut = -1;
+    std::stable_sort(tmp.begin(), tmp.end(), [](const auto& a, const auto& b) { return a.first.t < b.first.t; });
+    if (tmp.size() > 8) tmp.resize(8);
+    tmp[0].first.t = 0;
+    std::vector<Dot> out;
+    for (const auto& q : tmp) out.push_back(q.first);
+    if (holdOut != nullptr)
+        for (std::size_t i = 1; i < tmp.size(); ++i)
+            if (tmp[i].second) {
+                *holdOut = static_cast<int>(i);
+                break;
+            }
+    return out;
+}
+
+std::vector<Dot> readDots(const json::Value& arr, std::string_view key, double lo, double hi, double tMax, bool readHold,
+                          int* holdOut) {
+    std::vector<std::pair<Dot, bool>> tmp;
+    for (const json::Value& p : arr.items()) {
+        Dot d;
+        d.t = clamp(num(child(&p, "t"), 0), 0, tMax);
+        d.v = clamp(num(child(&p, key), lo), lo, hi);
+        d.c = clamp(num(child(&p, "c"), 0), -1, 1);
+        tmp.emplace_back(d, readHold && jsval::isTrue(child(&p, "hold")));
+    }
+    return finishDots(std::move(tmp), holdOut);
+}
+
+json::Value dotsJson(const std::vector<Dot>& dots, const char* key, int hold) {
     json::Value a = json::Value::array();
-    for (const Dot& d : dots) {
+    for (std::size_t i = 0; i < dots.size(); ++i) {
+        const Dot& d = dots[i];
         json::Value o = json::Value::object();
         o.set("t", d.t);
         o.set(key, d.v);
         o.set("c", d.c);
+        if (static_cast<int>(i) == hold) o.set("hold", true);
         a.push(std::move(o));
     }
     return a;
 }
-
-}  // namespace
 
 const char* toString(Wave w) noexcept { return kWaves[static_cast<int>(w)]; }
 const char* toString(TuneMode m) noexcept { return kTuneModes[static_cast<int>(m)]; }
@@ -137,7 +143,7 @@ KickParams normalize(const json::Value& rawIn) {
             if (b64 != nullptr && !b64->empty()) {
                 // kick.js:402-403: a missing or zero sr is 48 kHz; no frame cap (the page has none either)
                 double sr = num(child(cap, "sr"), 0);
-                if (sr == 0) sr = 48000;
+                if (sr == 0) sr = kEngineSr;
                 if (sr >= 3000 && sr <= 768000) c.captured = makeSample(static_cast<int>(sr), *b64, std::string(), 0);
             }
             if (!c.captured) c.source = ClickSource::Synth;  // data that cannot decode to a sample: synth click

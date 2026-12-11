@@ -24,16 +24,9 @@ using namespace bd::plugin::ui;
 
 namespace
 {
-    struct TempDir
+    struct TempDir : bd::test::ui_support::PresetTempDir
     {
-        juce::File root;
-        TempDir()
-        {
-            root = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("zz_ui_presets_" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
-            REQUIRE (root.createDirectory().wasOk());
-        }
-        ~TempDir() { root.deleteRecursively(); }
-        juce::File presets() const { return root.getChildFile ("presets"); }
+        TempDir() : PresetTempDir ("zz_ui_presets_") {}
     };
 
     // A real processor behind the hooks, a temp store, counters for the history hooks.

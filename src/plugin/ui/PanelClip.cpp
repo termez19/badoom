@@ -3,11 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
-#include <initializer_list>
 
 #include "core/ui_math.h"
 #include "plugin/PluginProcessor.h"
+#include "plugin/ui/DrawUtil.h"
+#include "plugin/ui/Gesture.h"
+#include "plugin/ui/Glow.h"
 #include "plugin/ui/Theme.h"
 #include "plugin/ui/UiNum.h"
 
@@ -24,59 +25,18 @@ namespace
     const char* const kModeBlurb[] = { "shave the tops: louder, a little grit", "turn the loud part down: clean",
                                        "shave a little, then turn down" };
 
-    // JS Math.round for the roundings of the page (a tie goes up).
-    double round1 (double v) noexcept { return jsRound (v * 10.0) / 10.0; }
+    // JS Math.round for round2 (a tie goes up); round1 is num::round1.
     double round2 (double v) noexcept { return jsRound (v * 100.0) / 100.0; }
 
-    std::uint64_t keyOf (std::initializer_list<double> values) noexcept
-    {
-        std::uint64_t h = 1469598103934665603ull;
-        for (const double v : values)
-        {
-            std::uint64_t bits = 0;
-            std::memcpy (&bits, &v, sizeof bits);
-            h = (h ^ bits) * 1099511628211ull;
-        }
-        return h;
-    }
+    // The grey of the quiet notes on the plot and the strip (only here).
+    const juce::Colour kNote (0xff7a7a7a);
 
-    // The parameters one drag touches: each is begun at its first change, all are ended together (one host gesture each).
-    struct Touch
-    {
-        ParamBinding* open[5] {};
-        int n = 0;
-
-        void set (ParamBinding& b, double value)
-        {
-            if (std::abs (b.plain() - value) < 1.0e-6)
-                return;
-            bool known = false;
-            for (int i = 0; i < n; ++i)
-                known = known || open[i] == &b;
-            if (! known && n < 5)
-            {
-                b.begin();
-                open[n++] = &b;
-            }
-            b.set (value);
-        }
-
-        void end()
-        {
-            for (int i = 0; i < n; ++i)
-                open[i]->end();
-            n = 0;
-        }
-    };
-
-    // Canvas text: 9 px, middle baseline at yMid.
+    // Canvas text: 9 px (11 px bold), middle baseline at yMid; the box is 160 x 14. Colour and font are set here.
     void label (juce::Graphics& g, const juce::String& text, float x, float yMid, juce::Justification j, juce::Colour c, bool bold = false)
     {
-        constexpr float w = 160.0f;
         g.setColour (c);
         g.setFont (bold ? mono (11.0f, 700) : mono (9.0f));
-        const float left = j == juce::Justification::right ? x - w : j == juce::Justification::centred ? x - w * 0.5f : x;
-        g.drawText (text, juce::Rectangle<float> (left, yMid - 7.0f, w, 14.0f), j, false);
+        draw::label (g, text, x, yMid, j, draw::LabelBox { 160.0f, 14.0f, 7.0f });
     }
 
     // The same on a dark plate (lab in the mockup), so it reads over the wave.
@@ -85,8 +45,7 @@ namespace
         const auto font = mono (9.0f);
         const float w = juce::GlyphArrangement::getStringWidth (font, text);
         const float x0 = alignRight ? x - w : x;
-        g.setColour (juce::Colours::black.withAlpha (0.72f));
-        g.fillRect (x0 - 3.0f, yMid - 7.0f, w + 6.0f, 14.0f);
+        draw::plate (g, juce::Rectangle<float> (x0 - 3.0f, yMid - 7.0f, w + 6.0f, 14.0f), 0.72f);
         g.setColour (c);
         g.setFont (font);
         g.drawText (text, juce::Rectangle<float> (x0, yMid - 7.0f, w + 2.0f, 14.0f), juce::Justification::centredLeft, false);
@@ -98,38 +57,12 @@ namespace
         g.fillRect (x0, static_cast<float> (std::floor (y)) + 0.5f - thick * 0.5f, x1 - x0, thick);
     }
 
-    void dashedH (juce::Graphics& g, double y, float x1, juce::Colour c)
-    {
-        g.setColour (c);
-        const float yy = static_cast<float> (std::floor (y));
-        for (float x = 0.0f; x < x1; x += 5.0f)
-            g.fillRect (x, yy, std::min (2.0f, x1 - x), 1.0f);
-    }
-
-    void polyline (juce::Path& p, const std::vector<juce::Point<float>>& pts)
-    {
-        for (size_t i = 0; i < pts.size(); ++i)
-        {
-            if (i == 0)
-                p.startNewSubPath (pts[i]);
-            else
-                p.lineTo (pts[i]);
-        }
-    }
-
-    // P.curve: halo, glow, core from the cache; a hand dragging drops the halo and the blur (no blur per frame);
-    // off = a plain grey line.
+    // P.curve: a hand dragging draws the two plain strokes (no halo, no blur per frame); off = a plain grey line and the
+    // rest (halo, glow, core from the cache) are drawNeon.
     void curve (juce::Graphics& g, GlowCache& cache, const juce::Path& p, juce::Colour c, bool off, bool live, std::uint64_t key,
                 float a = 1.0f)
     {
-        if (p.isEmpty())
-            return;
-        if (off)
-        {
-            g.setColour (juce::Colour (0xff5a5a5a));
-            g.strokePath (p, juce::PathStrokeType (1.0f));
-        }
-        else if (live)
+        if (live && ! off && ! p.isEmpty())
         {
             g.setColour (c.withAlpha (0.55f * a));
             g.strokePath (p, juce::PathStrokeType (2.2f));
@@ -137,7 +70,7 @@ namespace
             g.strokePath (p, juce::PathStrokeType (1.3f));
         }
         else
-            cache.draw (g, p, c, kIconRecipe, key, a);
+            drawNeon (g, cache, p, c, false, off, a, key);
     }
 
     double toDbAmp (double a) noexcept { return a > 1.0e-9 ? 20.0 * std::log10 (a) : -180.0; }
@@ -152,7 +85,7 @@ struct PanelClip::Impl
     }
 
     ParamBinding push, mode, knee, release, ceiling;
-    Touch touch;   // the drag in the hand
+    ParamTouch touch;   // the drag in the hand
 };
 
 // ---- the maps -------------------------------------------------------------------------------------------------------------
@@ -165,13 +98,13 @@ double PanelClip::ampOfDb (double db) noexcept
 double PanelClip::ceilingOfTopY (double y) noexcept
 {
     const double c = (kMid - y) / kPpu;
-    return std::clamp (round1 (toDbAmp (c)), -12.0, 0.0);
+    return std::clamp (num::round1 (toDbAmp (c)), -12.0, 0.0);
 }
 
 double PanelClip::ceilingOfLowY (double y) noexcept
 {
     const double c = (y - kMid) / kPpu;
-    return std::clamp (round1 (toDbAmp (c)), -12.0, 0.0);
+    return std::clamp (num::round1 (toDbAmp (c)), -12.0, 0.0);
 }
 
 double PanelClip::zoneLevel (double knee, double ceilingDb) noexcept
@@ -353,7 +286,7 @@ PanelClip::PanelClip (UiContext& ctx)
     modes_.onSelect = [this] (int i)
     {
         ctx_.begin();
-        Touch t;
+        ParamTouch t;
         t.set (impl_->mode, i);
         t.end();
         ctx_.end();
@@ -428,74 +361,68 @@ void PanelClip::onParam()
 
 // ---- handles --------------------------------------------------------------------------------------------------------------
 
-std::vector<PicHandle> PanelClip::makeHandles()
+// arrows: up / down = ceiling (0.5, Shift 0.1 dB), left / right = push (0.05, Shift 0.01); one complete edit per press
+void PanelClip::arrowKey (int lr, int ud, bool fine)
 {
-    auto& I = *impl_;
-    const double pushV = I.push.plain(), ceilV = I.ceiling.plain(), kneeV = I.knee.plain(), relV = I.release.plain();
-    const int mode = std::clamp (static_cast<int> (std::lround (I.mode.plain())), 0, 2);
-    const auto C = colourOf (Setting::clip);
-    const double c = ampOfDb (ceilV), yTop = yOfAmp (c), yLow = kMid + c * kPpu;
-
-    // arrows: up / down = ceiling (0.5, Shift 0.1 dB), left / right = push (0.05, Shift 0.01); one complete edit per press
-    const auto key = [this] (int lr, int ud, bool fine)
+    auto& i = *impl_;
+    ParamTouch t;
+    if (ud != 0)
+        t.set (i.ceiling, std::clamp (num::round1 (i.ceiling.plain() + ud * (fine ? 0.1 : 0.5)), -12.0, 0.0));
+    if (lr != 0)
     {
-        auto& i = *impl_;
-        Touch t;
-        if (ud != 0)
-            t.set (i.ceiling, std::clamp (round1 (i.ceiling.plain() + ud * (fine ? 0.1 : 0.5)), -12.0, 0.0));
-        if (lr != 0)
-        {
-            const double np = std::clamp (round2 (i.push.plain() + lr * (fine ? 0.01 : 0.05)), 0.0, 1.0);
-            t.set (i.push, np);
-            if (np > 0.0)
-                lastPush_ = np;
-        }
-        t.end();
-    };
-    // Starts a drag: the values to put back on Esc, the positions the handles move from.
-    const auto start = [this]
-    {
-        auto& i = *impl_;
-        hand_.push = i.push.plain();
-        hand_.ceiling = i.ceiling.plain();
-        hand_.knee = i.knee.plain();
-        hand_.release = i.release.plain();
-        hand_.pd = kPushDb * hand_.push;
-        hand_.ty = yOfAmp (ampOfDb (hand_.ceiling));
-        hand_.tk = yOfAmp (zoneLevel (hand_.knee, hand_.ceiling));
-        hand_.ppms = loupe_.ppms();
-        hand_.xp = loupe_.peakX();
-        hand_.nx = hand_.xp + hand_.release * hand_.ppms;
-        i.touch.end();
-    };
-    // After the last move: Esc puts the values of the start back, then the host gestures end.
-    const auto end = [this] (bool cancel)
-    {
-        auto& i = *impl_;
-        if (cancel)
-        {
-            i.touch.set (i.push, hand_.push);
-            i.touch.set (i.ceiling, hand_.ceiling);
-            i.touch.set (i.knee, hand_.knee);
-            i.touch.set (i.release, hand_.release);
-        }
-        i.touch.end();
-    };
-    const double yMin = yOfAmp (1.0), yMax = yOfAmp (ampOfDb (-12.0));   // the top line stays between 0 and -12 dB
+        const double np = std::clamp (round2 (i.push.plain() + lr * (fine ? 0.01 : 0.05)), 0.0, 1.0);
+        t.set (i.push, np);
+        if (np > 0.0)
+            lastPush_ = np;
+    }
+    t.end();
+}
 
-    std::vector<PicHandle> hs;
+// Starts a drag: the values to put back on Esc, the positions the handles move from.
+void PanelClip::startDrag()
+{
+    auto& i = *impl_;
+    hand_.push = i.push.plain();
+    hand_.ceiling = i.ceiling.plain();
+    hand_.knee = i.knee.plain();
+    hand_.release = i.release.plain();
+    hand_.pd = kPushDb * hand_.push;
+    hand_.ty = yOfAmp (ampOfDb (hand_.ceiling));
+    hand_.tk = yOfAmp (zoneLevel (hand_.knee, hand_.ceiling));
+    hand_.ppms = loupe_.ppms();
+    hand_.xp = loupe_.peakX();
+    hand_.nx = hand_.xp + hand_.release * hand_.ppms;
+    i.touch.end();
+}
 
-    PicHandle p;   // the wave: drag up / down = push, 1 px = 0.2 dB; the whole picture takes the press
+// After the last move: Esc puts the values of the start back, then the host gestures end.
+void PanelClip::endDrag (bool cancel)
+{
+    auto& i = *impl_;
+    if (cancel)
+    {
+        i.touch.set (i.push, hand_.push);
+        i.touch.set (i.ceiling, hand_.ceiling);
+        i.touch.set (i.knee, hand_.knee);
+        i.touch.set (i.release, hand_.release);
+    }
+    i.touch.end();
+}
+
+// The wave: drag up / down = push, 1 px = 0.2 dB; the whole picture takes the press.
+PicHandle PanelClip::pushHandle()
+{
+    PicHandle p;
     p.id = push;
     p.kind = PicHandle::Kind::node;
     p.main = true;
     p.x = kPushGripX;
     p.y = static_cast<float> (kMid);
-    p.off = pushV == 0.0;
-    p.colour = C;
+    p.off = impl_->push.plain() == 0.0;
+    p.colour = colourOf (Setting::clip);
     p.axis = HandleArt::Axis::y;
     p.cursor = juce::MouseCursor::UpDownResizeCursor;
-    p.start = start;
+    p.start = [this] { startDrag(); };
     p.drag = [this] (const DragInfo& d)
     {
         hand_.pd = std::clamp (hand_.pd - static_cast<double> (d.dy) * 0.2, 0.0, kPushDb);
@@ -504,11 +431,11 @@ std::vector<PicHandle> PanelClip::makeHandles()
         if (np > 0.0)
             lastPush_ = np;
     };
-    p.end = end;
+    p.end = [this] (bool cancel) { endDrag (cancel); };
     p.dbl = [this]   // push off, and back to where it was
     {
         auto& i = *impl_;
-        Touch t;
+        ParamTouch t;
         const double now = i.push.plain();
         if (now != 0.0)
         {
@@ -519,77 +446,100 @@ std::vector<PicHandle> PanelClip::makeHandles()
             t.set (i.push, lastPush_);
         t.end();
     };
-    p.key = key;
+    p.key = [this] (int lr, int ud, bool fine) { arrowKey (lr, ud, fine); };
     p.hint = [this] { return juce::String ("push +" + uimath::toFixed (kPushDb * impl_->push.plain(), 1) + " dB"); };
-    hs.push_back (p);
+    return p;
+}
 
-    PicHandle k;   // the knee: the lower edge of the soft zone under the ceiling; not in squash
+// The knee: the lower edge of the soft zone under the ceiling; not in squash.
+PicHandle PanelClip::kneeHandle()
+{
+    const double c = ampOfDb (impl_->ceiling.plain());
+    PicHandle k;
     k.id = knee;
     k.kind = PicHandle::Kind::node;
     k.x = kKneeX;
-    k.y = static_cast<float> (yOfAmp (zoneLevel (kneeV, ceilV)));
+    k.y = static_cast<float> (yOfAmp (zoneLevel (impl_->knee.plain(), impl_->ceiling.plain())));
     k.radius = 2.5f;
-    k.hidden = mode == 1;
-    k.colour = C;
+    k.hidden = std::clamp (static_cast<int> (std::lround (impl_->mode.plain())), 0, 2) == 1;
+    k.colour = colourOf (Setting::clip);
     k.axis = HandleArt::Axis::y;
     k.cursor = juce::MouseCursor::UpDownResizeCursor;
-    k.start = start;
+    k.start = [this] { startDrag(); };
     k.drag = [this, c] (const DragInfo& d)
     {
         hand_.tk = std::clamp (hand_.tk + static_cast<double> (d.dy), yOfAmp (c), yOfAmp (c * 0.1));
         impl_->touch.set (impl_->knee, kneeOfY (hand_.tk, impl_->ceiling.plain()));
     };
-    k.end = end;
+    k.end = [this] (bool cancel) { endDrag (cancel); };
     k.dbl = [this] { impl_->knee.reset(); };   // 0.35
-    k.key = key;
+    k.key = [this] (int lr, int ud, bool fine) { arrowKey (lr, ud, fine); };
     k.hint = [this] { return juce::String ("knee ") + juce::String (uimath::toFixed (jsRound (impl_->knee.plain() * 100.0), 0)); };
-    hs.push_back (k);
+    return k;
+}
 
-    PicHandle r;   // the release: the node on the tail of the strip, sideways; not in shave
+// The release: the node on the tail of the strip, sideways; not in shave.
+PicHandle PanelClip::releaseHandle()
+{
+    PicHandle r;
     r.id = release;
     r.kind = PicHandle::Kind::node;
-    r.x = static_cast<float> (std::min (static_cast<double> (kPlotW - 4), loupe_.peakX() + relV * loupe_.ppms()));
+    r.x = static_cast<float> (std::min (static_cast<double> (kPlotW - 4), loupe_.peakX() + impl_->release.plain() * loupe_.ppms()));
     r.y = static_cast<float> (kBase);
     r.radius = 3.0f;
-    r.hidden = mode == 0;
-    r.colour = C;
+    r.hidden = std::clamp (static_cast<int> (std::lround (impl_->mode.plain())), 0, 2) == 0;
+    r.colour = colourOf (Setting::clip);
     r.axis = HandleArt::Axis::x;
     r.cursor = juce::MouseCursor::LeftRightResizeCursor;
-    r.start = start;
+    r.start = [this] { startDrag(); };
     r.drag = [this] (const DragInfo& d)
     {
         hand_.nx += static_cast<double> (d.dx);
         impl_->touch.set (impl_->release, jsRound (std::clamp ((hand_.nx - hand_.xp) / hand_.ppms, 10.0, 500.0)));
     };
-    r.end = end;
+    r.end = [this] (bool cancel) { endDrag (cancel); };
     r.dbl = [this] { impl_->release.reset(); };   // 60
-    r.key = key;
+    r.key = [this] (int lr, int ud, bool fine) { arrowKey (lr, ud, fine); };
     r.hint = [this] { return juce::String ("back in ") + juce::String (uimath::toFixed (jsRound (impl_->release.plain()), 0)) + " ms"; };
-    hs.push_back (r);
+    return r;
+}
 
-    for (const bool low : { false, true })   // the ceiling: two lines, mirrored; each has its grip
+// The ceiling: two lines, mirrored; each has its grip. The top line is the measure and stays between 0 and -12 dB.
+PicHandle PanelClip::ceilingHandle (bool low)
+{
+    const double c = ampOfDb (impl_->ceiling.plain());
+    const double yTop = yOfAmp (c), yLow = kMid + c * kPpu;
+    const double yMin = yOfAmp (1.0), yMax = yOfAmp (ampOfDb (-12.0));
+    PicHandle l;
+    l.id = low ? ceilingLow : ceiling;
+    l.kind = PicHandle::Kind::hline;
+    l.y = static_cast<float> (low ? yLow : yTop);
+    l.a0 = 0.0f;
+    l.a1 = kCeilingGripX;
+    l.colour = colourOf (Setting::clip);
+    l.axis = HandleArt::Axis::y;
+    l.cursor = juce::MouseCursor::UpDownResizeCursor;
+    l.start = [this] { startDrag(); };
+    l.drag = [this, low, yMin, yMax] (const DragInfo& d)
     {
-        PicHandle l;
-        l.id = low ? ceilingLow : ceiling;
-        l.kind = PicHandle::Kind::hline;
-        l.y = static_cast<float> (low ? yLow : yTop);
-        l.a0 = 0.0f;
-        l.a1 = kCeilingGripX;
-        l.colour = C;
-        l.axis = HandleArt::Axis::y;
-        l.cursor = juce::MouseCursor::UpDownResizeCursor;
-        l.start = start;
-        l.drag = [this, low, yMin, yMax] (const DragInfo& d)
-        {
-            hand_.ty = std::clamp (hand_.ty + static_cast<double> (low ? -d.dy : d.dy), yMin, yMax);   // the top line is the measure
-            impl_->touch.set (impl_->ceiling, ceilingOfTopY (hand_.ty));
-        };
-        l.end = end;
-        l.dbl = [this] { impl_->ceiling.reset(); };   // -0.3
-        l.key = key;
-        l.hint = [this] { return juce::String ("ceiling ") + juce::String (uimath::toFixed (impl_->ceiling.plain(), 1)) + " dB"; };
-        hs.push_back (l);
-    }
+        hand_.ty = std::clamp (hand_.ty + static_cast<double> (low ? -d.dy : d.dy), yMin, yMax);   // the top line is the measure
+        impl_->touch.set (impl_->ceiling, ceilingOfTopY (hand_.ty));
+    };
+    l.end = [this] (bool cancel) { endDrag (cancel); };
+    l.dbl = [this] { impl_->ceiling.reset(); };   // -0.3
+    l.key = [this] (int lr, int ud, bool fine) { arrowKey (lr, ud, fine); };
+    l.hint = [this] { return juce::String ("ceiling ") + juce::String (uimath::toFixed (impl_->ceiling.plain(), 1)) + " dB"; };
+    return l;
+}
+
+std::vector<PicHandle> PanelClip::makeHandles()
+{
+    std::vector<PicHandle> hs;
+    hs.push_back (pushHandle());
+    hs.push_back (kneeHandle());
+    hs.push_back (releaseHandle());
+    hs.push_back (ceilingHandle (false));
+    hs.push_back (ceilingHandle (true));
     return hs;
 }
 
@@ -620,8 +570,9 @@ void PanelClip::paintPicture (juce::Graphics& g, PicCanvas& cv)
             g.fillRect (0.0f, static_cast<float> (y1), PW, static_cast<float> (z1 - y1));
             g.fillRect (0.0f, static_cast<float> (z2), PW, static_cast<float> (y2 - z2));
             const auto dash = C.withAlpha (cv.hot (knee) ? 0.7f : 0.35f);
-            dashedH (g, z1, PW, dash);
-            dashedH (g, z2, PW, dash);
+            g.setColour (dash);
+            draw::dottedH (g, 0.0f, PW, static_cast<float> (std::floor (z1)), 2.0f, 3.0f);
+            draw::dottedH (g, 0.0f, PW, static_cast<float> (std::floor (z2)), 2.0f, 3.0f);
         }
 
         if (L.ok && L.hasIn)   // the ghost: the loudest input peak times the push, as a sine through the zero crossings
@@ -664,8 +615,8 @@ void PanelClip::paintPicture (juce::Graphics& g, PicCanvas& cv)
         if (L.ok)   // what comes out: the real raw
         {
             juce::Path outPath;
-            polyline (outPath, L.out);
-            curve (g, glow_, outPath, C, off, live, keyOf ({ 1.0, static_cast<double> (L.serial) }));
+            draw::polyline (outPath, L.out);
+            curve (g, glow_, outPath, C, off, live, num::cacheKeyPlain ({ 1.0, static_cast<double> (L.serial) }));
         }
     }
 
@@ -684,7 +635,7 @@ void PanelClip::paintPicture (juce::Graphics& g, PicCanvas& cv)
     {
         const float ky = static_cast<float> (yOfAmp (zoneLevel (kneeV, ceilV)));
         const char* word = kneeV < 0.2 ? "hard" : kneeV > 0.6 ? "soft" : "knee";
-        plate (g, word, kKneeX - 9.0f, ky + (kneeV < 0.12 ? 10.0f : 0.0f), true, cv.hot (knee) ? grey::t1 : juce::Colour (0xff7a7a7a));
+        plate (g, word, kKneeX - 9.0f, ky + (kneeV < 0.12 ? 10.0f : 0.0f), true, cv.hot (knee) ? grey::t1 : kNote);
     }
 
     // ---- notes on the plot ----
@@ -697,9 +648,9 @@ void PanelClip::paintPicture (juce::Graphics& g, PicCanvas& cv)
                         : (cut >= 0.0 && cut < 0.05) ? "nothing cut: push to make it louder"
                         : mode == 1 ? "squash does not shave: it turns the loud part down" : "";
         if (*t != 0)
-            plate (g, t, 5.0f, kPlotH - 9.0f, false, (cut >= 0.0 && cut < 0.05 && ! off) ? colourOf (Hue::amp) : juce::Colour (0xff7a7a7a));
+            plate (g, t, 5.0f, kPlotH - 9.0f, false, (cut >= 0.0 && cut < 0.05 && ! off) ? colourOf (Hue::amp) : kNote);
         plate (g, "loudest period, at " + juce::String (static_cast<int> (std::lround (L.peakMs))) + " ms", PW - 5.0f, 7.0f, true,
-               juce::Colour (0xff7a7a7a));
+               kNote);
     }
     if (! off)
         plate (g, "push +" + juce::String (uimath::toFixed (kPushDb * pushV, 1)) + " dB", PW - 5.0f, kPlotH - 9.0f, true,
@@ -739,7 +690,7 @@ void PanelClip::paintMeterAndStrip (juce::Graphics& g, PicCanvas& cv, int mode)
                 g.fillRect (mx + 1.0f, yin, 13.0f, std::max (1.0f, yout - yin));
             }
         }
-        g.setColour (off ? juce::Colour (0xff5a5a5a) : C.withAlpha (0.8f));
+        g.setColour (off ? grey::offLine : C.withAlpha (0.8f));
         g.fillRect (mx + 16.0f, yout, 13.0f, kPlotH - yout);
     }
     hline (g, my (ceilV), mx - 2.0f, mx + 31.0f, C.withAlpha (0.9f));
@@ -766,7 +717,7 @@ void PanelClip::paintMeterAndStrip (juce::Graphics& g, PicCanvas& cv, int mode)
     }
     if (mode == 0)
     {
-        label (g, "shave: cut instantly, no release", PW - 5.0f, kStripY + kStripH - 12.0f, juce::Justification::right, juce::Colour (0xff7a7a7a));
+        label (g, "shave: cut instantly, no release", PW - 5.0f, kStripY + kStripH - 12.0f, juce::Justification::right, kNote);
         g.setColour (juce::Colour (0xff3a3a3a));
         g.fillRect (0.0f, static_cast<float> (kBase) - 0.5f, PW, 1.2f);
     }
@@ -794,11 +745,11 @@ void PanelClip::paintMeterAndStrip (juce::Graphics& g, PicCanvas& cv, int mode)
             g.setColour (C.withAlpha (0.16f));
             g.fillPath (fill);
         }
-        curve (g, glow_, line, C, off, live, keyOf ({ 2.0, relV, std::round (dip * 10.0), L.serial * 1.0, static_cast<double> (mode), pushV }), 0.9f);
+        curve (g, glow_, line, C, off, live, num::cacheKeyPlain ({ 2.0, relV, std::round (dip * 10.0), L.serial * 1.0, static_cast<double> (mode), pushV }), 0.9f);
         const bool none = off || nothing || cut < 0.0;
-        label (g, none ? "nothing turned down" : "turned down", PW - 5.0f, kStripY + 16.0f, juce::Justification::right, juce::Colour (0xff7a7a7a));
+        label (g, none ? "nothing turned down" : "turned down", PW - 5.0f, kStripY + 16.0f, juce::Justification::right, kNote);
         label (g, "back in " + juce::String (static_cast<int> (std::lround (relV))) + " ms", PW - 5.0f, kStripY + 31.0f,
-               juce::Justification::right, cv.hot (release) ? grey::t1 : juce::Colour (0xff7a7a7a));
+               juce::Justification::right, cv.hot (release) ? grey::t1 : kNote);
     }
     label (g, "0", 0.0f, kStripY + kStripH + 8.0f, juce::Justification::left, grey::t3);
     label (g, juce::String (static_cast<int> (std::lround (L.spanMs))) + " ms", PW, kStripY + kStripH + 8.0f, juce::Justification::right, grey::t3);

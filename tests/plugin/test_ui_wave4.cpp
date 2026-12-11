@@ -24,20 +24,10 @@ using Catch::Approx;
 
 namespace
 {
-    struct GestureCount final : juce::AudioProcessorParameter::Listener
-    {
-        int begins = 0, ends = 0;
-        void parameterValueChanged (int, float) override {}
-        void parameterGestureChanged (int, bool starting) override { ++(starting ? begins : ends); }
-    };
+    using bd::test::ui_harness::GestureCount;
 
-    struct Env
+    struct Env : bd::test::ui_harness::UiEnv
     {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        int begins = 0, ends = 0;
-        UiContext ctx { *proc, anim, [this] { ++begins; }, [this] { ++ends; } };
         std::map<std::string, std::unique_ptr<GestureCount>> counts;
 
         void watch (const char* id)
@@ -78,9 +68,7 @@ namespace
     juce::MouseEvent mouseOn (PanelWave& p, juce::Point<float> pos, juce::Point<float> downPos, bool dragged)
     {
         auto& c = p.canvas();
-        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos,
-                                 juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c,
-                                 juce::Time::getCurrentTime(), downPos, juce::Time::getCurrentTime(), 1, dragged);
+        return bd::test::ui_harness::mouseEvent (c, pos, downPos, dragged);
     }
 }
 

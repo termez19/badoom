@@ -21,9 +21,7 @@ namespace
 
 juce::MouseEvent press (juce::Component& c, juce::Point<int> p)
 {
-    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p.toFloat(),
-                             juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c,
-                             &c, juce::Time::getCurrentTime(), p.toFloat(), juce::Time::getCurrentTime(), 1, false);
+    return bd::test::ui_harness::mouseEvent (c, p.toFloat(), p.toFloat(), false);
 }
 
 void click (WindowChrome& c, juce::Point<int> p)

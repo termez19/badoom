@@ -43,6 +43,10 @@
 #include "plugin/ui/Theme.h"
 #include "plugin/ui/WaveLayer.h"
 
+// The helpers shared with the UI tests (tests/plugin/UiHarness.h: no Catch, no BADOOM_* macros). The include path of this
+// target is src/ only, hence the relative path.
+#include "../../tests/plugin/UiHarness.h"
+
 namespace
 {
 using bd::plugin::Processor;
@@ -50,6 +54,12 @@ using bd::plugin::ui::CurveEdit;
 using bd::plugin::ui::Editor;
 using bd::plugin::ui::MixStrip;
 using bd::plugin::ui::Setting;
+using bd::test::ui_harness::CloseEditor;
+using bd::test::ui_harness::makeProcessor;
+using bd::test::ui_harness::mouseEvent;
+using bd::test::ui_harness::msSince;
+using bd::test::ui_harness::nativeImage;
+using bd::test::ui_harness::writePng;
 namespace frame = bd::plugin::ui::frame;
 
 constexpr double kFrameMs = 1000.0 / 60.0;
@@ -57,11 +67,6 @@ constexpr double kFrameMs = 1000.0 / 60.0;
 // ---- small helpers ----------------------------------------------------------------------------------------------------
 
 using Clock = std::chrono::steady_clock;
-
-double msSince (Clock::time_point t0)
-{
-    return std::chrono::duration<double, std::milli> (Clock::now() - t0).count();
-}
 
 // The message loop of a console app: on macOS the CoreFoundation run loop (timers, async updates, the VBlank-free parts
 // of JUCE); elsewhere the tool only sleeps (the editor is a macOS UI).
@@ -86,26 +91,7 @@ bool waitFor (const std::function<bool()>& ok, int timeoutMs)
     return true;
 }
 
-struct CloseEditor
-{
-    void operator() (juce::AudioProcessorEditor* e) const
-    {
-        if (e == nullptr)
-            return;
-        if (auto* p = e->getAudioProcessor())
-            p->editorBeingDeleted (e);
-        delete e;
-    }
-};
 using EditorPtr = std::unique_ptr<Editor, CloseEditor>;
-
-std::unique_ptr<Processor> makeProcessor()
-{
-    auto p = std::make_unique<Processor>();
-    p->setPlayConfigDetails (0, 2, 48000.0, 512);
-    p->prepareToPlay (48000.0, 512);
-    return p;
-}
 
 // The first view of the root render comes from the worker; the message loop delivers it.
 bool waitFirstView (Processor& p)
@@ -247,8 +233,6 @@ struct State
     bool standalone = false;                     // the editor of the Standalone app (window chrome in the logo line)
     std::function<void (Session&)> after;        // let go of what the setup left held (a snapshot, a dragged dot)
 };
-
-juce::MouseEvent mouseEvent (juce::Component& c, juce::Point<float> pos, juce::Point<float> down, bool dragged);
 
 // The parameters changed, the root render and the views (stems, release) of the editor are done, what eases has run out.
 void settleAll (Session& s)
@@ -607,19 +591,6 @@ std::vector<State> allStates()
     return v;
 }
 
-bool writePng (const juce::Image& img, const juce::File& file)
-{
-    file.deleteFile();
-    juce::FileOutputStream out (file);
-    juce::PNGImageFormat png;
-    if (! out.openedOk() || ! png.writeImageToStream (img, out))
-    {
-        file.deleteFile();
-        return false;
-    }
-    return true;
-}
-
 int runSnap (const juce::File& outDir)
 {
     outDir.createDirectory();
@@ -716,23 +687,9 @@ double paintClip (Editor& ed, juce::Image& img, float scale, std::optional<juce:
     return msSince (t0);
 }
 
-juce::Image makeImage (int w, int h, float scale)
-{
-    return juce::Image (juce::Image::ARGB, juce::roundToInt (static_cast<float> (w) * scale),
-                        juce::roundToInt (static_cast<float> (h) * scale), true, juce::NativeImageType());
-}
-
 juce::Rectangle<int> inEditor (Editor& ed, juce::Component& c, juce::Rectangle<int> local)
 {
     return ed.getLocalArea (&c, local).getIntersection (ed.getLocalBounds());
-}
-
-juce::MouseEvent mouseEvent (juce::Component& c, juce::Point<float> pos, juce::Point<float> down, bool dragged)
-{
-    const auto t = juce::Time::getCurrentTime();
-    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos,
-                             juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c,
-                             &c, t, down, t, 1, dragged);
 }
 
 struct Partial
@@ -1096,7 +1053,7 @@ int runBench (const juce::File& outFile)
             return 2;
         }
         ed->setSize (1120, 784);
-        auto img = makeImage (1120, 784, 1.0f);
+        auto img = nativeImage (1120, 784, 1.0f);
         paintClip (*ed, img, 1.0f, std::nullopt);
         firstOpenMs = msSince (a);
     }
@@ -1116,7 +1073,7 @@ int runBench (const juce::File& outFile)
         s.proc->pollUiForTest();
         pump (50);
         runOut (*s.ed);
-        auto img = makeImage (1280, 896, 1.0f);
+        auto img = nativeImage (1280, 896, 1.0f);
         paintClip (*s.ed, img, 1.0f, std::nullopt);
         runOut (*s.ed);
         auto& anim = s.ed->animator();
@@ -1144,7 +1101,7 @@ int runBench (const juce::File& outFile)
         std::printf ("bench %s ...\n", r.label.c_str());
         std::fflush (stdout);
 
-        auto img = makeImage (c.w, c.h, c.s);   // allocated outside the timings
+        auto img = nativeImage (c.w, c.h, c.s);   // allocated outside the timings
         EditorPtr ed;
         {
             const auto a = Clock::now();

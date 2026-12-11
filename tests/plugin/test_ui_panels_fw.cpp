@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
 #include "core/master/master_dsp.h"
 #include "core/preset.h"
@@ -32,41 +33,11 @@ using namespace bd::test::plugin_support;
 using namespace bd::test::ui_support;
 using namespace bd::plugin::ui;
 using Catch::Approx;
+using bd::test::ui_harness::UiEnv;
+using bd::test::ui_harness::Watch;
 
 namespace
 {
-    // A UiContext with counters for the history hooks, and a counter of the host gestures of some parameters.
-    struct Env
-    {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        int begins = 0, ends = 0;
-        UiContext ctx { *proc, anim, [this] { ++begins; }, [this] { ++ends; } };
-
-        double plain (const char* id) const
-        {
-            auto* p = proc->apvts.getParameter (id);
-            return static_cast<double> (p->convertFrom0to1 (p->getValue()));
-        }
-        void set (const char* id, double v) { setPlain (*proc, id, v); }
-    };
-
-    struct GestureCount final : juce::AudioProcessorParameter::Listener
-    {
-        int begins = 0, ends = 0, changes = 0;
-        void parameterValueChanged (int, float) override { ++changes; }
-        void parameterGestureChanged (int, bool starting) override { ++(starting ? begins : ends); }
-    };
-
-    struct Watch
-    {
-        Watch (Env& e, const char* id) : param (e.proc->apvts.getParameter (id)) { param->addListener (&count); }
-        ~Watch() { param->removeListener (&count); }
-        juce::RangedAudioParameter* param;
-        GestureCount count;
-    };
-
     // The sound of the root note as the worker builds it: buildPreMaster + finishTake + makeWaveView.
     std::shared_ptr<const bd::WaveView> realView (const bd::SoundSpec& spec, std::uint64_t generation)
     {
@@ -96,7 +67,7 @@ namespace
 
     double cutoffOf (double amount) { return bd::master::cutoff (amount).hz; }
 
-    void setFilter (Env& e, double amount, double res, int slope, bool keepSub = false)
+    void setFilter (UiEnv& e, double amount, double res, int slope, bool keepSub = false)
     {
         e.set ("filterAmount", amount);
         e.set ("filterRes", res);
@@ -127,7 +98,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_axes_and_page_constants")
         CHECK (F::dbOfY (F::yOfDb (db)) == Approx (db).margin (1e-9));
 
     // Panel box: 420 wide like the page (S:171), head 20, picture 384 x 190
-    Env env;
+    UiEnv env;
     PanelFilter p (env.ctx);
     CHECK (p.getWidth() == 420);
     CHECK (p.pic().getWidth() == 384);
@@ -182,7 +153,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_readouts_and_hz_text")
     CHECK (F::fmtHz (99.96) == "100.0 Hz");     // under 100: one decimal, as the page's toFixed (1)
     CHECK (F::fmtHz (31.6228) == "31.6 Hz");
 
-    Env env;
+    UiEnv env;
     PanelFilter p (env.ctx);
     // 1: default, off, low-pass remembered
     CHECK (plainText (p.readout()) == "lp   off");
@@ -206,7 +177,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_readouts_and_hz_text")
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_node_follows_the_parameters")
 {
     using F = PanelFilter;
-    Env env;
+    UiEnv env;
     PanelFilter p (env.ctx);
 
     // off: the node parks at the right edge (low-pass), on the 0 dB line, 5 px in
@@ -236,7 +207,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_node_follows_the_parameters"
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_drag_maps_the_node_to_the_parameters_and_back")
 {
     using F = PanelFilter;
-    Env env;
+    UiEnv env;
     PanelFilter p (env.ctx);
     setFilter (env, -0.5, 0.4, 24);
     Watch wa (env, "filterAmount"), wr (env, "filterRes");
@@ -299,7 +270,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_drag_maps_the_node_to_the_pa
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_default_double_click_and_type_memory")
 {
-    Env env;
+    UiEnv env;
     PanelFilter p (env.ctx);
 
     // off at first: double-click goes back to where it was (the page's default -0.5)
@@ -333,7 +304,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_default_double_click_and_typ
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_esc_puts_the_start_values_back")
 {
-    Env env;
+    UiEnv env;
     PanelFilter p (env.ctx);
     setFilter (env, -0.5, 0.4, 24);
     Watch wa (env, "filterAmount"), wr (env, "filterRes");
@@ -363,7 +334,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_esc_puts_the_start_values_ba
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_arrows_step_resonance_and_cutoff")
 {
     using F = PanelFilter;
-    Env env;
+    UiEnv env;
     PanelFilter p (env.ctx);
     setFilter (env, -0.5, 0.4, 24);
     const auto key = [&] (int code, bool shift = false) {
@@ -404,7 +375,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_arrows_step_resonance_and_cu
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_row_type_slope_keep_sub_and_blurbs")
 {
-    Env env;
+    UiEnv env;
     PanelFilter p (env.ctx);
     auto& row = p.modes();
     setFilter (env, -0.5, 0.2, 12);
@@ -483,7 +454,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_row_type_slope_keep_sub_and_
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_filter_hint_plate_and_host_changes_follow")
 {
-    Env env;
+    UiEnv env;
     PanelFilter p (env.ctx);
     setFilter (env, -0.5, 0.4, 24);
     // a change from the host (automation, preset) is on the head and the row without the panel doing anything
@@ -574,7 +545,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_wide_axes_and_constants")
     CHECK (W::hzK (850) == "850");
     CHECK (W::hzK (300) == "300");
 
-    Env env;
+    UiEnv env;
     PanelWide p (env.ctx);
     CHECK (p.getWidth() == 420);                       // 382 of content in the 420 px slot
     CHECK (p.contentBounds().getWidth() == 382);
@@ -594,7 +565,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_wide_readouts")
     CHECK (plainText (W::readoutFor (1.0, 300)) == "width 100   mono below 300");
     CHECK (W::readoutFor (0.5, 1500) == "width " + emph ("50") + "   mono below " + emph ("1.5k"));
 
-    Env env;
+    UiEnv env;
     PanelWide p (env.ctx);
     CHECK (plainText (p.readout()) == "width 0   mono below 1.5k");   // the defaults: width 0, crossover 1500
     env.set ("wideAmount", 0.5);
@@ -607,7 +578,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_wide_readouts")
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_wide_esc_arrows_and_reset")
 {
     using W = PanelWide;
-    Env env;
+    UiEnv env;
     PanelWide p (env.ctx);
     env.set ("wideAmount", 0.7);
     env.set ("wideXover", 4000);
@@ -667,7 +638,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_wide_esc_arrows_and_reset")
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_wide_mono_check_button")
 {
     MotionOn motion (false);
-    Env env;
+    UiEnv env;
     env.anim.setManualClock (true);
     PanelWide p (env.ctx);
     auto& row = p.modes();
@@ -730,7 +701,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_wide_mono_check_button")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_wide_scope_shows_the_sound")
 {
-    Env env;
+    UiEnv env;
     PanelWide p (env.ctx);
     const auto view = realView (factory ("Start 808").spec, 1);
     CHECK (p.cloudCountForTest() == 0);               // no view: no dots
@@ -744,7 +715,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_wide_scope_shows_the_sound")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_png_filter_1x_2x_real_spectrum_and_cache")
 {
-    Env env;
+    UiEnv env;
     const auto before = cacheBytes();
     const auto view = realView (factory ("Start 808").spec, 1);
     // the spectrum of a real render: its loudest place is -6 dB (the page's shift is in already)
@@ -775,7 +746,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_png_filter_1x_2x_real_spectrum_and_
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_png_filter_states")
 {
-    Env env;
+    UiEnv env;
     const auto view = realView (factory ("Start 808").spec, 1);
     PanelFilter p (env.ctx);
     p.setView (view);
@@ -823,7 +794,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_png_filter_states")
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_png_wide_1x_2x_real_spectrum_and_cache")
 {
     MotionOn motion (true);   // no fold animation: the pictures are of the state itself
-    Env env;
+    UiEnv env;
     const auto before = cacheBytes();
     const auto view = realView (factory ("Start 808").spec, 1);
     {
@@ -869,7 +840,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3a_live_drag_cost")
 {
     // A drag re-bakes the curve glow on each move (no halo). Measured here (Release): the numbers go to the report; the test
     // fails only if the picture alone takes more than 16 ms per move on average (a frame at 60 Hz).
-    Env env;
+    UiEnv env;
     const auto view = realView (factory ("Start 808").spec, 1);
     PanelFilter p (env.ctx);
     p.setView (view);

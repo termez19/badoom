@@ -35,6 +35,11 @@ namespace grey
     inline const juce::Colour line3   { 0xff111111 };
     inline const juce::Colour line4   { 0xff0d0d0d };
     inline const juce::Colour frame   { 0xff161616 };   // #app outline (S:263), placeholder lines
+    // Literals that were repeated in the panels (step 6 W1-J; the panels move to these names in W2/W3).
+    inline const juce::Colour axis      { 0xff444444 };   // axis lines, quiet text, head grey ('#444'); 10 files
+    inline const juce::Colour offLine   { 0xff5a5a5a };   // a line or mark of a switched-off part; 5 files
+    inline const juce::Colour lineHi    { 0xff3a3a3a };   // a brighter hairline, a plain (not live) mark; 6 files
+    inline const juce::Colour offHandle { 0xff6a6a6a };   // an off handle, a muted label; 3 files
 }
 
 // Mix with white like the page (S:620): each channel v + (255 - v) * k, rounded; alpha kept.
@@ -44,6 +49,10 @@ juce::Colour mixWhite (juce::Colour c, float k) noexcept;
 // variable 'wght' axis (JUCE 9 Typeface::cloneWithVariableSettings; one clone per weight, cached).
 juce::Font mono (float px, int weight = 400);
 juce::Typeface::Ptr monoTypeface (int weight = 400);
+
+// The name font of a mode row and of the DIRT panel: mono 11 px with 0.06 em extra kerning. Replaces nameFont of
+// ModeRow.cpp:16 and PanelDirt.cpp:20 (the locals go away with the panels, W2-D).
+inline juce::Font modeNameFont() { return mono (11.0f).withExtraKerningFactor (0.06f); }
 
 // The logical frame of the mockup v10 'toph' (VISUAL.md:1495-1528, mockup-src-v2/part4.html:147-175): 1280x896. The
 // logo line 38 px on top (logo and preset name on the left, the five buttons snap / undo / redo / play / help on the

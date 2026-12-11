@@ -9,6 +9,9 @@
 namespace bd
 {
 
+// The engine sample rate kick.js:16 / master.js:20 / dirt.js:23.
+inline constexpr double kEngineSr = 48000.0;
+
 // Math.round: floor(x + 0.5) without the x + 0.5 rounding error; -0 stays -0 for x in [-0.5, -0].
 inline double jsRound (double x) noexcept
 {
@@ -42,6 +45,10 @@ inline uint32_t u32 (double x) noexcept
 
 namespace jsm
 {
+    // Math.PI and kick.js:17 TWO_PI. Kept in jsm (not in bd): the tests that "use namespace bd" have their own kPi.
+    inline constexpr double kPi = 3.141592653589793;
+    inline constexpr double kTwoPi = kPi * 2;
+
     inline double sin (double x) noexcept   { return std::sin (x); }
     inline double cos (double x) noexcept   { return std::cos (x); }
     inline double tan (double x) noexcept   { return std::tan (x); }

@@ -19,12 +19,11 @@ struct BiquadCoeffs
 // kick.js:274-298. Frequency is clamped to [1, 0.49 fs]; q == 0 gives sqrt(1/2); shelves use S = 1 (q ignored).
 inline BiquadCoeffs biquad (BiquadType type, double f, double fs, double q = 0.0, double gainDb = 0.0)
 {
-    constexpr double twoPi = 3.141592653589793 * 2.0;      // kick.js:17
     constexpr double sqrt1_2 = 0.7071067811865476;          // Math.SQRT1_2
     constexpr double sqrt2 = 1.4142135623730951;            // Math.SQRT2
 
     const double fc = f < 1.0 ? 1.0 : (f > fs * 0.49 ? fs * 0.49 : f);   // clamp, kick.js:20
-    const double w0 = (twoPi * fc) / fs, cw = jsm::cos (w0), sw = jsm::sin (w0);
+    const double w0 = (jsm::kTwoPi * fc) / fs, cw = jsm::cos (w0), sw = jsm::sin (w0);
     if (! (q != 0.0))                                       // q = q || Math.SQRT1_2 (NaN counts as falsy)
         q = sqrt1_2;
     const double A = jsm::pow (10.0, (gainDb != 0.0 ? gainDb : 0.0) / 40.0);

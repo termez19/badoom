@@ -34,9 +34,7 @@ namespace
 {
     std::unique_ptr<Editor, CloseEditor> openEditor (bd::plugin::Processor& p)
     {
-        auto ed = openEditorAs<Editor> (p);
-        REQUIRE (ed != nullptr);
-        return ed;
+        return openEditorChecked<Editor> (p);
     }
 }
 

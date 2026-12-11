@@ -13,6 +13,7 @@
 
 #include "PluginTestSupport.h"
 #include "Step2States.h"
+#include "support/hash.h"
 #include "core/release_curve.h"
 #include "core/sound.h"
 #include "plugin/PluginProcessor.h"
@@ -30,17 +31,6 @@ constexpr int kNote = 33;   // the root (semi 0)
 
 // Values the editor makes (relInsert rounds u and k to 0.001, c to 0.01): the JSON carries them exactly.
 const Pts kTwo { { 0.25, 0.6, -0.2 }, { 0.62, 0.15, 0.35 } };
-
-std::uint64_t fnv1a (const std::string& s)
-{
-    std::uint64_t h = 0xcbf29ce484222325ull;
-    for (const unsigned char ch : s)
-    {
-        h ^= ch;
-        h *= 0x100000001b3ull;
-    }
-    return h;
-}
 
 void setPoints (bd::plugin::Processor& p, const Pts& pts)
 {
@@ -161,7 +151,7 @@ TEST_CASE_METHOD (PluginTestFixture, "plugin_relpts_state_without_points_is_the_
         const auto v4 = st::encode (snap);
         CHECK (v4.find ("pts") == std::string::npos);
         CHECK (v4.size() == c.size);
-        CHECK (fnv1a (v4) == c.hash);
+        CHECK (bd::test::fnv1a (v4, bd::test::kFnvStd) == c.hash);
 
         // Through the processor: the same bytes.
         auto p = makeProcessor();

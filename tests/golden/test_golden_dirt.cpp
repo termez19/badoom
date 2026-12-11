@@ -11,7 +11,9 @@
 #include "core/dirt/dirt_shaper.h"
 #include "core/dirt_params.h"
 #include "core/json.h"
+#include "support/bits.h"
 #include "support/golden.h"
+#include "support/timing.h"
 
 namespace golden = bd::test::golden;
 namespace json = bd::json;
@@ -58,15 +60,8 @@ dirt::DirtResult run(const DirtCaseData& k) {
     return dirt::processEx(k.in.data(), static_cast<int>(k.in.size()), k.set, k.ctx);
 }
 
-bool bitEqual(const std::vector<float>& a, const std::vector<float>& b) {
-    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
-}
-
-const json::Value* findCase(const std::vector<json::Value>& cs, const std::string& id) {
-    for (const json::Value& c : cs)
-        if (c.str("id") == id) return &c;
-    return nullptr;
-}
+using golden::findCase;
+using bd::test::sameBits;
 
 }  // namespace
 
@@ -105,8 +100,8 @@ TEST_CASE("golden_dirt_amount0_bit_identical", "[golden_dirt]") {
     const DirtCaseData k = loadCase(*c);
     REQUIRE(k.set.amount == 0);
     const dirt::DirtResult r = run(k);
-    REQUIRE(bitEqual(r.samples, k.in));
-    REQUIRE(bitEqual(r.samples, k.out));
+    REQUIRE(sameBits(r.samples, k.in));
+    REQUIRE(sameBits(r.samples, k.out));
     REQUIRE(r.dirt.size() == k.in.size());
     for (float v : r.dirt) REQUIRE(v == 0.0f);
     REQUIRE(r.gain == 1);
@@ -123,8 +118,8 @@ TEST_CASE("golden_dirt_same_call_twice", "[golden_dirt]") {
         const DirtCaseData k = loadCase(*c);
         const dirt::DirtResult a = run(k), b = run(k);
         INFO(id);
-        REQUIRE(bitEqual(a.samples, b.samples));
-        REQUIRE(bitEqual(a.dirt, b.dirt));
+        REQUIRE(sameBits(a.samples, b.samples));
+        REQUIRE(sameBits(a.dirt, b.dirt));
         REQUIRE(a.gain == b.gain);
         REQUIRE(a.tries == b.tries);
         REQUIRE(a.lowAdd == b.lowAdd);
@@ -139,7 +134,7 @@ TEST_CASE("golden_dirt_timing_torn_050", "[golden_dirt]") {
     run(k);  // warm the table cache
     const auto t0 = std::chrono::steady_clock::now();
     const dirt::DirtResult r = run(k);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const double ms = bd::test::msSince(t0);
     std::printf("d_torn_050 processEx %.2f ms for %zu samples (%.2f s of audio)\n", ms, k.in.size(), k.in.size() / 48000.0);
     REQUIRE(r.samples.size() == k.in.size());
 }

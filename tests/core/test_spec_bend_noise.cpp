@@ -17,46 +17,26 @@
 #include "core/sound_spec.h"
 #include "core/take.h"
 #include "core/voice/played_render.h"
+#include "support/hash.h"
+#include "support/spec_helpers.h"
+
+using bd::test::Hashes;
+using bd::test::hashesOf;
+using bd::test::specFrom;
 
 namespace {
-
-bd::json::Value P(const std::string& text) {
-    std::string err;
-    bd::json::Value v = bd::json::parse(text, err);
-    INFO(err);
-    REQUIRE(err.empty());
-    return v;
-}
-
-bd::SoundSpec load(const std::string& text) { return bd::fromJson(P(text)); }
-
-struct Hashes {
-    std::uint64_t sound, o0, h0, o5, h5;
-};
-
-Hashes hashesOf(const bd::SoundSpec& s) {
-    Hashes r{};
-    r.sound = bd::hashPcm(bd::renderSound(s));
-    auto t0 = bd::buildNoteTake(s, 0);
-    auto t5 = bd::buildNoteTake(s, 5);
-    r.o0 = bd::hashPcm(t0->o);
-    r.h0 = bd::hashPcm(t0->h);
-    r.o5 = bd::hashPcm(t5->o);
-    r.h5 = bd::hashPcm(t5->h);
-    return r;
-}
 
 // plugin specs (mix present) with bend 0 and the short noise: their sound must stay what it was before W3-B
 std::vector<bd::SoundSpec> oldPluginSpecs() {
     std::vector<bd::SoundSpec> v;
-    v.push_back(load(R"({"version":2,"mix":{}})"));
-    v.push_back(load(R"({"version":2,"wave":"triangle","layer":{"noise":{"level":1,"type":"hp","decay":80}},)"
+    v.push_back(specFrom(R"({"version":2,"mix":{}})"));
+    v.push_back(specFrom(R"({"version":2,"wave":"triangle","layer":{"noise":{"level":1,"type":"hp","decay":80}},)"
                      R"("mix":{"noise":{"on":true,"db":-3}}})"));
-    v.push_back(load(R"({"version":2,"amp":[{"t":0,"g":1,"c":0},{"t":200,"g":0.9,"c":-0.2,"hold":true},)"
+    v.push_back(specFrom(R"({"version":2,"amp":[{"t":0,"g":1,"c":0},{"t":200,"g":0.9,"c":-0.2,"hold":true},)"
                      R"({"t":820,"g":0.32,"c":-0.3},{"t":1200,"g":0,"c":0}],"sub":{"on":true,"db":-3,"octave":-1},)"
                      R"("layer":{"noise":{"level":0.8,"type":"bp","freq":2000,"sweep":100,"freqEnd":6000}},)"
                      R"("mix":{"noise":{"on":true},"sub":{"on":true,"db":-3}}})"));
-    v.push_back(load(R"({"version":2,"wave":"square","dirt":{"amount":0.4},"mix":{"sub":{"on":false}}})"));
+    v.push_back(specFrom(R"({"version":2,"wave":"square","dirt":{"amount":0.4},"mix":{"sub":{"on":false}}})"));
     return v;
 }
 
@@ -64,7 +44,7 @@ std::vector<bd::SoundSpec> oldPluginSpecs() {
 bd::SoundSpec flat(const std::string& wave, double bend, bool sub = false) {
     char b[64];
     std::snprintf(b, sizeof b, "%.17g", bend);
-    return load(std::string(R"({"version":2,"env":1,"length":400,"wave":")") + wave + R"(","bend":)" + b +
+    return specFrom(std::string(R"({"version":2,"env":1,"length":400,"wave":")") + wave + R"(","bend":)" + b +
                 R"(,"pitch":[{"t":0,"f":100,"c":0},{"t":400,"f":100,"c":0}],)"
                 R"("amp":[{"t":0,"g":0,"c":0},{"t":5,"g":1,"c":0},{"t":390,"g":1,"c":0,"hold":true}],)"
                 R"("mix":{"sub":{"on":)" + (sub ? std::string("true") : std::string("false")) + R"(,"db":0}}})");
@@ -102,7 +82,7 @@ bd::SoundSpec wholeNoise(const char* type = "bp", double th = 300) {
     std::snprintf(t, sizeof t, R"("length":%g,)", th + 10);
     char d[96];
     std::snprintf(d, sizeof d, R"({"t":%g,"g":0.5,"c":0,"hold":true}],)", th);
-    return load(std::string(R"({"version":2,"env":1,)") + t + R"("dirt":{"amount":0},)"
+    return specFrom(std::string(R"({"version":2,"env":1,)") + t + R"("dirt":{"amount":0},)"
                 R"("amp":[{"t":0,"g":0,"c":0},{"t":10,"g":0.5,"c":0},)" + d +
                 R"("layer":{"noise":{"level":1,"type":")" + type + R"(","freq":3000,"freqEnd":3000,"q":0.8,"len":"note"}},)"
                 R"("mix":{"body":{"on":false},"sub":{"on":false},"noise":{"on":true,"db":0}}})");
@@ -113,10 +93,10 @@ bd::SoundSpec wholeNoise(const char* type = "bp", double th = 300) {
 // Hashes taken from the build before W3-B (plugin-step4 827e690) with the same code.
 TEST_CASE("spec_bend_noise_old_plugin_sounds_unchanged", "[spec_bend_noise]") {
     const Hashes before[] = {
-        {0xcf6eca9f8647d40bULL, 0x4404f0db5a835db1ULL, 0xf80b8d354c5dd37aULL, 0xa4a0d50d9ffda44cULL, 0xad377542152df77fULL},
-        {0x288c05b7cd666187ULL, 0x336d8977a1c8cd0fULL, 0x493102e8ba32f457ULL, 0xf34c37c8171011ccULL, 0x9c125bf1c7feaba5ULL},
-        {0x6b5576b554f90b5aULL, 0x4b88071b5343af8bULL, 0xb98686143ea5c2c6ULL, 0xd5b09d3b62dfdc14ULL, 0xedc109411b2bf159ULL},
-        {0xefbad5c8d0e795ffULL, 0x46d3c3632a0822eeULL, 0xf1d4be2d6f3704f6ULL, 0x3d122bc419d6a443ULL, 0xcb727a3ba2a57ab7ULL},
+        {0, 0xcf6eca9f8647d40bULL, 0x4404f0db5a835db1ULL, 0xf80b8d354c5dd37aULL, 0xa4a0d50d9ffda44cULL, 0xad377542152df77fULL},
+        {0, 0x288c05b7cd666187ULL, 0x336d8977a1c8cd0fULL, 0x493102e8ba32f457ULL, 0xf34c37c8171011ccULL, 0x9c125bf1c7feaba5ULL},
+        {0, 0x6b5576b554f90b5aULL, 0x4b88071b5343af8bULL, 0xb98686143ea5c2c6ULL, 0xd5b09d3b62dfdc14ULL, 0xedc109411b2bf159ULL},
+        {0, 0xefbad5c8d0e795ffULL, 0x46d3c3632a0822eeULL, 0xf1d4be2d6f3704f6ULL, 0x3d122bc419d6a443ULL, 0xcb727a3ba2a57ab7ULL},
     };
     const std::vector<bd::SoundSpec> specs = oldPluginSpecs();
     REQUIRE(specs.size() == 4);
@@ -281,7 +261,7 @@ TEST_CASE("spec_bend_noise_hold_mark_up_to_3000", "[spec_bend_noise]") {
     const std::string amp = R"("amp":[{"t":0,"g":0,"c":0},{"t":10,"g":1,"c":0},{"t":2800,"g":0.5,"c":0,"hold":true}],)";
     for (const char* noise : {R"("layer":{"noise":{"level":1}},"mix":{})", R"("layer":{"noise":{"level":1,"len":"note"}},"mix":{"noise":{"on":true}})"}) {
         INFO(noise);
-        const bd::SoundSpec s = load(std::string(R"({"version":2,"env":1,"length":2810,)") + amp + noise + "}");
+        const bd::SoundSpec s = specFrom(std::string(R"({"version":2,"env":1,"length":2810,)") + amp + noise + "}");
         REQUIRE(s.mix.present);
         CHECK(bd::holdTimeOf(s) == 2800);
         const auto t = bd::buildNoteTake(s, 0);
@@ -291,7 +271,7 @@ TEST_CASE("spec_bend_noise_hold_mark_up_to_3000", "[spec_bend_noise]") {
         CHECK(rms(t->h, static_cast<std::size_t>(t->s0), static_cast<std::size_t>(t->s1)) > 0.05);
     }
     // without the mix (the page path) the ceiling stays 2400
-    const bd::SoundSpec page = load(std::string(R"({"version":2,"env":1,"length":2810,)") + amp + R"("sub":{"on":true}})");
+    const bd::SoundSpec page = specFrom(std::string(R"({"version":2,"env":1,"length":2810,)") + amp + R"("sub":{"on":true}})");
     REQUIRE_FALSE(page.mix.present);
     CHECK(bd::holdTimeOf(page) == 2400);
 }

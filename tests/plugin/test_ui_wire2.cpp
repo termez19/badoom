@@ -13,6 +13,7 @@
 
 #include "PluginTestSupport.h"
 #include "UiTestSupport.h"
+#include "support/wav_build.h"
 #include "core/preset.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/SpecParams.h"
@@ -35,31 +36,18 @@ using namespace bd::test::plugin_support;
 using namespace bd::test::ui_support;
 using bd::plugin::ui::CurveEdit;
 using bd::plugin::ui::Editor;
+using bd::plugin::ui::MixStrip;
 
 namespace
 {
-    struct PresetDir
-    {
-        juce::File root = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                              .getChildFile ("zz_ui_wire2_" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
-        PresetDir() { Editor::setPresetDirectoryForTest (root.getChildFile ("presets")); }
-        ~PresetDir()
-        {
-            Editor::setPresetDirectoryForTest ({});
-            root.deleteRecursively();
-        }
-    };
-
     struct Fixture : PluginTestFixture
     {
-        PresetDir dir;
+        bd::test::ui_harness::PresetDir dir { "zz_ui_wire2_" };
     };
 
     std::unique_ptr<Editor, CloseEditor> openEditor (bd::plugin::Processor& p)
     {
-        auto ed = openEditorAs<Editor> (p);
-        REQUIRE (ed != nullptr);
-        return ed;
+        return openEditorChecked<Editor> (p);
     }
 
     float runBlock (bd::plugin::Processor& p)
@@ -120,38 +108,13 @@ namespace
     juce::MouseEvent mouse (juce::Component& c, juce::Point<float> pos, juce::Point<float> down, bool dragged,
                             juce::ModifierKeys mods = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier))
     {
-        const auto t = juce::Time::getCurrentTime();
-        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, mods, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                 &c, &c, t, down, t, 1, dragged);
+        return bd::test::ui_harness::mouseEvent (c, pos, down, dragged, mods);
     }
 
-    std::string wavBytes (int sr = 48000, int frames = 4800)
-    {
-        std::string b;
-        auto u32 = [&b] (std::uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back (static_cast<char> ((v >> (8 * i)) & 0xff)); };
-        auto u16 = [&b] (std::uint16_t v) { for (int i = 0; i < 2; ++i) b.push_back (static_cast<char> ((v >> (8 * i)) & 0xff)); };
-        b += "RIFF";
-        u32 (static_cast<std::uint32_t> (36 + frames * 2));
-        b += "WAVEfmt ";
-        u32 (16);
-        u16 (1);
-        u16 (1);
-        u32 (static_cast<std::uint32_t> (sr));
-        u32 (static_cast<std::uint32_t> (sr * 2));
-        u16 (2);
-        u16 (16);
-        b += "data";
-        u32 (static_cast<std::uint32_t> (frames * 2));
-        for (int i = 0; i < frames; ++i)
-        {
-            const double v = std::sin (0.2 * i) * std::exp (-i / 800.0) * 20000.0;
-            u16 (static_cast<std::uint16_t> (static_cast<std::int16_t> (v)));
-        }
-        return b;
-    }
+    using bd::test::wavBytes;
 
     // A file in the test's folder with the given bytes.
-    juce::File writeFile (const PresetDir& d, const juce::String& name, const std::string& bytes)
+    juce::File writeFile (const bd::test::ui_harness::PresetDir& d, const juce::String& name, const std::string& bytes)
     {
         d.root.createDirectory();
         auto f = d.root.getChildFile (name);
@@ -516,6 +479,44 @@ TEST_CASE_METHOD (Fixture, "ui_wire2_release_curve_move_keeps_the_stems_of_a_lon
     REQUIRE (v1 != nullptr);
     CHECK (v1 != v0);
     CHECK_FALSE (v1->stemsPending);
+}
+
+// Owner 2026-12-11: a drag of one lane in MIX made all its waves flash. Each step renders a long dirty sound again, its
+// stems come from the worker a moment later; until then MIX and the LAYERS tabs keep the last stems, never flat lines.
+TEST_CASE_METHOD (Fixture, "ui_wire2_mix_level_change_keeps_the_last_stems_until_the_new_ones")
+{
+    auto p = makeProcessor();
+    REQUIRE (waitFor ([&] { return p->waveView() != nullptr; }));
+    auto ed = openEditor (*p);
+    p->pollUiForTest();
+    setPlain (*p, "envSustainMs", 2400.0);
+    setPlain (*p, "dirtAmount", 60.0);
+    settleView (*p);
+    p->pollUiForTest();
+    REQUIRE (ed->settleViewsForTest());
+    const auto v0 = ed->currentView();
+    REQUIRE (v0 != nullptr);
+    REQUIRE_FALSE (v0->stemsPending);
+    CHECK (ed->stemsViewForTest() == v0);
+    const auto body0 = ed->mixStrip().columnForTest (MixStrip::body, 100);
+    REQUIRE (body0.hi > 0.0f);
+
+    // one step of a drag in MIX: the sub lane a little louder, a new root without stems yet
+    setPlain (*p, "mixSubDb", getPlain (*p, "mixSubDb") + 1.0);
+    settleView (*p);
+    p->pollUiForTest();
+    REQUIRE (p->waveView() != v0);
+    REQUIRE (p->waveView()->stemsPending);
+    CHECK (ed->currentView()->stemsPending);       // the stage and the rest have the new take at once
+    CHECK (ed->stemsViewForTest() == v0);          // MIX keeps the last stems
+    CHECK_FALSE (ed->mixStrip().stemsPending());
+    CHECK (ed->mixStrip().columnForTest (MixStrip::body, 100).hi == body0.hi);
+
+    // the stems come: MIX takes them
+    REQUIRE (ed->settleViewsForTest());
+    CHECK_FALSE (ed->currentView()->stemsPending);
+    CHECK (ed->stemsViewForTest() == ed->currentView());
+    CHECK (ed->stemsViewForTest() != v0);
 }
 
 // W9-A (PLAN C11): a held snapshot shows its own WaveView on the stage (the current sound stays the current view of MIX and

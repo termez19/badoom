@@ -9,7 +9,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
+#include "support/timing.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/ui/Animator.h"
 #include "plugin/ui/Glow.h"
@@ -19,6 +21,8 @@
 
 using namespace bd::test::plugin_support;
 using namespace bd::plugin::ui;
+using bd::test::ui_harness::UiEnv;
+using bd::test::ui_harness::blackImage;
 namespace ha = bd::plugin::ui::HandleArt;
 
 namespace
@@ -26,19 +30,12 @@ namespace
     constexpr int kSide = 120;       // logical px of the test image
     constexpr float kScale = 2.0f;
 
-    juce::Image blackImage()
-    {
-        const int n = static_cast<int> (kSide * kScale);
-        juce::Image img (juce::Image::ARGB, n, n, true, juce::NativeImageType());
-        juce::Graphics g (img);
-        g.fillAll (juce::Colours::black);
-        return img;
-    }
+    constexpr int kPx = static_cast<int> (kSide * kScale);   // the test image in physical px
 
     // One handle in the middle of a black image.
     juce::Image render (GlowCache& cache, ha::Axis axis, ha::State st, ha::Shape shape, ha::Axis act, bool off, juce::Colour panel)
     {
-        auto img = blackImage();
+        auto img = blackImage (kPx, kPx);
         juce::Graphics g (img);
         g.addTransform (juce::AffineTransform::scale (kScale));
         ha::drawHandle (g, { kSide * 0.5f, kSide * 0.5f }, axis, panel, st, shape, act, off, cache);
@@ -70,11 +67,6 @@ namespace
         return n;
     }
 
-    double ms (std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b)
-    {
-        return std::chrono::duration<double, std::milli> (b - a).count();
-    }
-
     float hueDeg (juce::Colour c) { return c.getHue() * 360.0f; }
 
     float hueGap (float a, float b)
@@ -83,13 +75,6 @@ namespace
         return std::min (d, 360.0f - d);
     }
 
-    struct Env
-    {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        UiContext ctx { *proc, anim, [] {}, [] {} };
-    };
 }
 
 TEST_CASE ("ui_handles_contrast_colour_is_hue_plus_180")
@@ -203,7 +188,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_handles_frame_at_2x_is_cheap")
 {
     const auto panel = juce::Colour (0xffe03030);
     GlowCache cache;
-    auto img = blackImage();
+    auto img = blackImage (kPx, kPx);
     juce::Graphics g (img);
     g.addTransform (juce::AffineTransform::scale (kScale));
     const auto frame = [&]
@@ -219,7 +204,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_handles_frame_at_2x_is_cheap")
         const auto t0 = std::chrono::steady_clock::now();
         for (int k = 0; k < 50; ++k)
             frame();
-        best = std::min (best, ms (t0, std::chrono::steady_clock::now()) / 50.0);
+        best = std::min (best, bd::test::msSince (t0) / 50.0);
     }
     std::printf ("[ui_handles] two handles @2, cached: %.4f ms per frame\n", best);
     CHECK (cache.bakes() == bakes);   // no blur and no bake per frame
@@ -228,7 +213,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_handles_frame_at_2x_is_cheap")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_handles_pic_canvas_default_axes_and_cursor")
 {
-    Env env;
+    UiEnv env;
     PicCanvas pic (env.ctx, 300, 200);
 
     PicHandle node, hl, vl;

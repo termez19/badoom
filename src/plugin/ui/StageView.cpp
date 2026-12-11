@@ -6,8 +6,10 @@
 #include <vector>
 
 #include "core/dsp/curves.h"
+#include "core/env_fit.h"
 #include "core/release_curve.h"
 #include "plugin/ui/MotionPrefs.h"
+#include "plugin/ui/StageText.h"
 #include "plugin/ui/Theme.h"
 
 namespace bd::plugin::ui
@@ -20,20 +22,20 @@ namespace
     constexpr GlowRecipe kHeldRecipe { { { { 14.0f, 1.5f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 0.0f } } }, 1 };
 
     // The greys of the mockup (part3:31-135).
-    const juce::Colour kSep { 0xff1d1d1d }, kTrigEnd { 0xff262626 }, k7d { 0xff7d7d7d }, k444 { 0xff444444 }, k555 { 0xff555555 },
-        k3a { 0xff3a3a3a }, kE6 { 0xffe6e6e6 };
+    // The rest of the greys are the shared ones of Theme.h (grey::t1 e6, t2 7d, axis 44, t3 55, lineHi 3a).
+    const juce::Colour kSep { 0xff1d1d1d }, kTrigEnd { 0xff262626 };
     constexpr float kFontPx = 9.0f;
     constexpr double kNumY = 16.0;     // part3:251 (one-line head): the row of numbers
     constexpr double kNumRight = 420;  // part3:251: it starts at W - 420
 
-    // part3:166-167
+    // part3:166-167. Not the fms of StageEditor.cpp: that one rounds t * 10 first (see StageText.h).
     juce::String fms (double t)
     {
         if (t < 10 && std::abs (t - std::round (t)) > 1e-9)
             return juce::String (t, 1) + " ms";
         return juce::String (static_cast<long long> (std::llround (t))) + " ms";
     }
-    juce::String pct (double g) { return juce::String (static_cast<long long> (std::llround (g * 100.0))) + "%"; }
+    juce::String pct (double g) { return juce::String (pctText (g)); }
 
     float textW (const juce::Font& f, const juce::String& s) { return juce::GlyphArrangement::getStringWidth (f, s); }
 
@@ -48,32 +50,10 @@ namespace
             g.drawText (s, juce::Rectangle<float> (fx, fy - 6.0f, 400.0f, 12.0f), juce::Justification::centredLeft, false);
     }
 
-    const juce::Colour kHead { 0xffe6e6e6 };       // S:769
     const juce::Colour kEndOff { 0xff333333 };     // S:733
     const juce::Colour kEndOn { 0xffb0b0b0 };
 
     constexpr std::uint64_t kHeldKeyBase = 0x8000000000000000ull;
-
-    // The pitch curve at t (ms): the dots interpolated in the log like the engine (curveY: dsp/curves.h). The core walks of the
-    // log curve (evalRaw in sound.cpp, sound_spec.cpp) are file-local there and bd::envLevel is linear only, so it stays here.
-    double pitchAt (const std::vector<bd::Dot>& pts, double t)
-    {
-        const auto n = pts.size();
-        if (n == 0)
-            return 0.0;
-        if (t <= pts[0].t)
-            return pts[0].v;
-        if (t >= pts[n - 1].t)
-            return pts[n - 1].v;
-        std::size_t s = 0;
-        while (s < n - 2 && t >= pts[s + 1].t)
-            ++s;
-        const auto& a = pts[s];
-        const auto& b = pts[s + 1];
-        const double d = b.t - a.t, x = d > 0 ? (t - a.t) / d : 1.0, y = bd::dsp::curveY (x, a.c);
-        const double la = std::log (std::max (a.v, 1e-9)), lb = std::log (std::max (b.v, 1e-9));
-        return std::exp (la + (lb - la) * y);
-    }
 
     juce::Rectangle<int> floorRect (double x, double y, double w, double h)
     {
@@ -128,7 +108,7 @@ void StageView::setCurves (const SoundSpec& spec)
         for (int i = 2; i < hold; ++i)
         {
             const auto& d = amp_[static_cast<std::size_t> (i)];
-            if (d.t > at.t + 1.0 && d.t < st.t - 1.0 && d.t > last)
+            if (d.t > at.t + bd::kEnvGap && d.t < st.t - bd::kEnvGap && d.t > last)
             {
                 envDots_.push_back ({ i, d.t, d.v, d.c });
                 last = d.t;
@@ -565,7 +545,22 @@ void StageView::rebuildPaths()
     const bool env = envDots_.size() >= 2;
     const double picEnd = env ? picEndMs() : length_;
 
-    // the pitch (part3:57-61): every 2 px up to the end of the sound (endMs = the length of the buffer: with a hold level of 0 it is
+    buildPitchPath (env, picEnd);
+    if (env)
+    {
+        buildAmpPaths (picEnd);
+        buildEnvHandles();
+        const auto font = mono (kFontPx);
+        buildNumbers (font);
+        buildBands (font);
+    }
+    buildPitchHandles (picEnd);
+}
+
+// The pitch line (part3:57-61)
+void StageView::buildPitchPath (bool env, double picEnd)
+{
+    // every 2 px up to the end of the sound (endMs = the length of the buffer: with a hold level of 0 it is
     // the hold point, not the end of the release that is drawn after it)
     if (! pitch_.empty())
     {
@@ -573,7 +568,8 @@ void StageView::rebuildPaths()
         bool first = true;
         for (double x = geom_.PL; x <= x1 + 1e-9; x += 2.0)
         {
-            const auto y = static_cast<float> (geom_.yOfF (pitchAt (pitch_, geom_.tOf (x))));
+            // the pitch in the log like the engine (core evalRaw); pitch_ is not empty here and core keeps it at 20..5000 Hz
+            const auto y = static_cast<float> (geom_.yOfF (bd::dsp::evalRaw (pitch_, true, geom_.tOf (x))));
             if (first)
                 pitchPath_.startNewSubPath (static_cast<float> (x), y);
             else
@@ -581,148 +577,166 @@ void StageView::rebuildPaths()
             first = false;
         }
     }
+}
 
-    if (env)
+// The envelope as heard and its mirror
+void StageView::buildAmpPaths (double picEnd)
+{
+    // the envelope as heard and its mirror (part3:95-98)
+    const double x1 = geom_.xOf (std::min (geom_.V, picEnd)), z = geom_.zeroY();
+    for (double x = geom_.PL;; x += 1.0)
     {
-        // the envelope as heard and its mirror (part3:95-98)
-        const double x1 = geom_.xOf (std::min (geom_.V, picEnd)), z = geom_.zeroY();
-        for (double x = geom_.PL;; x += 1.0)
+        const double xx = std::min (x, x1), y = envY (envLevelAt (geom_.tOf (xx)));
+        const auto fx = static_cast<float> (xx);
+        if (x == geom_.PL)
         {
-            const double xx = std::min (x, x1), y = envY (envLevelAt (geom_.tOf (xx)));
-            const auto fx = static_cast<float> (xx);
-            if (x == geom_.PL)
-            {
-                ampPath_.startNewSubPath (fx, static_cast<float> (y));
-                ampMirror_.startNewSubPath (fx, static_cast<float> (2.0 * z - y));
-            }
-            else
-            {
-                ampPath_.lineTo (fx, static_cast<float> (y));
-                ampMirror_.lineTo (fx, static_cast<float> (2.0 * z - y));
-            }
-            if (x >= x1)
-                break;
+            ampPath_.startNewSubPath (fx, static_cast<float> (y));
+            ampMirror_.startNewSubPath (fx, static_cast<float> (2.0 * z - y));
         }
+        else
+        {
+            ampPath_.lineTo (fx, static_cast<float> (y));
+            ampMirror_.lineTo (fx, static_cast<float> (2.0 * z - y));
+        }
+        if (x >= x1)
+            break;
+    }
+}
 
-        // the handles (part3:188-196): attack, extra dots, hold (the corner where the release starts), the release points, release
-        const double ts0 = envDots_.back().t, gs = envDots_.back().g;
-        const double zeroY = geom_.zeroY();
-        for (std::size_t i = 1; i < envDots_.size(); ++i)
+// The handles of the envelope
+void StageView::buildEnvHandles()
+{
+    // the handles (part3:188-196): attack, extra dots, hold (the corner where the release starts), the release points, release
+    const double ts0 = envDots_.back().t, gs = envDots_.back().g;
+    const double zeroY = geom_.zeroY();
+    for (std::size_t i = 1; i < envDots_.size(); ++i)
+    {
+        const auto& d = envDots_[i];
+        Handle h;
+        h.kind = d.index == holdIndex_ ? Kind::hold : d.index == 1 ? Kind::attack : Kind::mid;
+        h.index = d.index;
+        h.pos = { static_cast<float> (geom_.xOf (d.t)), static_cast<float> (envY (d.g)) };
+        h.axis = HandleArt::Axis::xy;
+        h.shape = HandleArt::Shape::ring;
+        h.r0 = h.kind == Kind::mid ? 3.0f : 5.5f;   // the three that always stay are large; an extra dot is small (hot: 3)
+        handles_.push_back (h);
+    }
+    for (std::size_t i = 0; i < relPts_.size(); ++i)
+    {
+        Handle h;
+        h.kind = Kind::relPoint;
+        h.index = static_cast<int> (i);
+        h.pos = { static_cast<float> (geom_.xOf (ts0 + relPts_[i].u * relMs_)), static_cast<float> (envY (gs * relPts_[i].k)) };
+        h.axis = HandleArt::Axis::xy;
+        h.shape = HandleArt::Shape::ring;
+        h.r0 = 3.0f;
+        handles_.push_back (h);
+    }
+    {
+        // release right under hold (hold near 0): it is drawn 18 px to the right so that both can be grabbed; the line stays exact
+        const double hx = geom_.xOf (ts0), hy = envY (gs), rx = geom_.xOf (ts0 + relMs_);
+        const double px = std::abs (hy - zeroY) < 16.0 ? std::max (rx, hx + 18.0) : rx;
+        relBelow_ = std::abs (px - hx) < 50.0 && std::abs (zeroY - hy) < 16.0;
+        Handle h;
+        h.kind = Kind::release;
+        h.index = holdIndex_;
+        h.pos = { static_cast<float> (px), static_cast<float> (zeroY) };
+        h.axis = HandleArt::Axis::x;
+        h.shape = HandleArt::Shape::diamond;
+        h.r0 = 5.5f;
+        handles_.push_back (h);
+    }
+    const double ppm = geom_.pxPerMs();
+    auto bend = [&] (int index, double t0, double g0, double t1, double g1, double c)
+    {
+        if ((t1 - t0) * ppm < 28.0 || std::abs (g1 - g0) < 0.03)
+            return;   // a flat or a very short segment has nothing to bend (part3:185)
+        Handle h;
+        h.kind = Kind::bend;
+        h.index = index;
+        h.pos = { static_cast<float> (geom_.xOf ((t0 + t1) / 2.0)), static_cast<float> (envY (g0 + (g1 - g0) * bd::dsp::curveY (0.5, c))) };
+        h.axis = HandleArt::Axis::y;
+        h.shape = HandleArt::Shape::dot;
+        h.r0 = 2.4f;
+        handles_.push_back (h);
+    };
+    for (std::size_t i = 0; i + 1 < envDots_.size(); ++i)
+        bend (envDots_[i].index, envDots_[i].t, envDots_[i].g, envDots_[i + 1].t, envDots_[i + 1].g, envDots_[i].c);
+    {
+        // the release: its first segment (key up -> point 0), then every point to the next, the last to 0 (part3:196-199)
+        double u0 = 0.0, k0 = 1.0, c = relC_;
+        int index = holdIndex_;
+        for (std::size_t i = 0; i <= relPts_.size(); ++i)
         {
-            const auto& d = envDots_[i];
-            Handle h;
-            h.kind = d.index == holdIndex_ ? Kind::hold : d.index == 1 ? Kind::attack : Kind::mid;
-            h.index = d.index;
-            h.pos = { static_cast<float> (geom_.xOf (d.t)), static_cast<float> (envY (d.g)) };
-            h.axis = HandleArt::Axis::xy;
-            h.shape = HandleArt::Shape::ring;
-            h.r0 = h.kind == Kind::mid ? 3.0f : 5.5f;   // the three that always stay are large; an extra dot is small (hot: 3)
-            handles_.push_back (h);
-        }
-        for (std::size_t i = 0; i < relPts_.size(); ++i)
-        {
-            Handle h;
-            h.kind = Kind::relPoint;
-            h.index = static_cast<int> (i);
-            h.pos = { static_cast<float> (geom_.xOf (ts0 + relPts_[i].u * relMs_)), static_cast<float> (envY (gs * relPts_[i].k)) };
-            h.axis = HandleArt::Axis::xy;
-            h.shape = HandleArt::Shape::ring;
-            h.r0 = 3.0f;
-            handles_.push_back (h);
-        }
-        {
-            // release right under hold (hold near 0): it is drawn 18 px to the right so that both can be grabbed; the line stays exact
-            const double hx = geom_.xOf (ts0), hy = envY (gs), rx = geom_.xOf (ts0 + relMs_);
-            const double px = std::abs (hy - zeroY) < 16.0 ? std::max (rx, hx + 18.0) : rx;
-            relBelow_ = std::abs (px - hx) < 50.0 && std::abs (zeroY - hy) < 16.0;
-            Handle h;
-            h.kind = Kind::release;
-            h.index = holdIndex_;
-            h.pos = { static_cast<float> (px), static_cast<float> (zeroY) };
-            h.axis = HandleArt::Axis::x;
-            h.shape = HandleArt::Shape::diamond;
-            h.r0 = 5.5f;
-            handles_.push_back (h);
-        }
-        const double ppm = geom_.pxPerMs();
-        auto bend = [&] (int index, double t0, double g0, double t1, double g1, double c)
-        {
-            if ((t1 - t0) * ppm < 28.0 || std::abs (g1 - g0) < 0.03)
-                return;   // a flat or a very short segment has nothing to bend (part3:185)
-            Handle h;
-            h.kind = Kind::bend;
-            h.index = index;
-            h.pos = { static_cast<float> (geom_.xOf ((t0 + t1) / 2.0)), static_cast<float> (envY (g0 + (g1 - g0) * bd::dsp::curveY (0.5, c))) };
-            h.axis = HandleArt::Axis::y;
-            h.shape = HandleArt::Shape::dot;
-            h.r0 = 2.4f;
-            handles_.push_back (h);
-        };
-        for (std::size_t i = 0; i + 1 < envDots_.size(); ++i)
-            bend (envDots_[i].index, envDots_[i].t, envDots_[i].g, envDots_[i + 1].t, envDots_[i + 1].g, envDots_[i].c);
-        {
-            // the release: its first segment (key up -> point 0), then every point to the next, the last to 0 (part3:196-199)
-            double u0 = 0.0, k0 = 1.0, c = relC_;
-            int index = holdIndex_;
-            for (std::size_t i = 0; i <= relPts_.size(); ++i)
+            const bool last = i == relPts_.size();
+            const double u1 = last ? 1.0 : relPts_[i].u, k1 = last ? 0.0 : relPts_[i].k;
+            bend (index, ts0 + u0 * relMs_, gs * k0, ts0 + u1 * relMs_, gs * k1, c);
+            if (! last)
             {
-                const bool last = i == relPts_.size();
-                const double u1 = last ? 1.0 : relPts_[i].u, k1 = last ? 0.0 : relPts_[i].k;
-                bend (index, ts0 + u0 * relMs_, gs * k0, ts0 + u1 * relMs_, gs * k1, c);
-                if (! last)
-                {
-                    u0 = u1;
-                    k0 = k1;
-                    c = relPts_[i].c;
-                    index = kRelBendBase + static_cast<int> (i);
-                }
+                u0 = u1;
+                k0 = k1;
+                c = relPts_[i].c;
+                index = kRelBendBase + static_cast<int> (i);
             }
-        }
-
-        // the row of numbers (part3:249-262)
-        const auto font = mono (kFontPx);
-        const auto& at = envDots_[1];
-        const auto& st = envDots_.back();
-        numText_ = { fms (at.t), pct (at.g), fms (st.t), pct (st.g), fms (relMs_) };
-        double x = geom_.W - kNumRight;
-        const float space = textW (font, " ");
-        const char* groups[] = { "attack", "hold", "release" };
-        const int firstNum[] = { 0, 2, 4 }, lastNum[] = { 2, 4, 5 };
-        for (int gi = 0; gi < 3; ++gi)
-        {
-            x += textW (font, juce::String (groups[gi]) + " ");
-            for (int k = firstNum[gi]; k < lastNum[gi]; ++k)
-            {
-                const float vw = textW (font, numText_[static_cast<std::size_t> (k)]);
-                numRects_[static_cast<std::size_t> (k)] = { static_cast<float> (x) - 2.0f, static_cast<float> (kNumY) - 9.0f, vw + 4.0f, 19.0f };
-                x += vw + space;
-            }
-            x += 14.0;
-        }
-
-        // the bands (part3:211-216, 236-244): attack, the fall (a bracket with no words), hold, release
-        const double ta = at.t, ts = st.t;
-        const bool mute = st.g < 0.005;
-        bandName_ = { "attack", "", "hold", "release" };
-        bandVal_ = { fms (ta) + "  " + pct (at.g), "", fms (ts) + "  " + pct (st.g), fms (relMs_) };
-        const double t0s[] = { 0.0, ta, ts, ts }, t1s[] = { ta, ts, ts, ts + relMs_ };
-        bandMute_ = { false, false, mute, false };
-        double end = geom_.PL - 4.0;
-        const double by = geom_.WB;
-        for (std::size_t i = 0; i < 4; ++i)
-        {
-            bandX0_[i] = static_cast<float> (geom_.xOf (t0s[i]));
-            bandX1_[i] = static_cast<float> (geom_.xOf (t1s[i]));
-            const double lx = std::max (static_cast<double> (bandX0_[i]) + 4.0, end + 8.0);
-            // the fall has no words (v11c): an empty rect (no hit, no plate) that does not push the next label
-            const float lw = bandName_[i].isEmpty() ? 0.0f : std::max (textW (font, bandName_[i]), textW (font, bandVal_[i]));
-            bandRects_[i] = { static_cast<float> (lx), static_cast<float> (by + 7.0), lw, 23.0f };
-            if (lw > 0.0f)
-                end = lx + lw;
         }
     }
+}
 
-    // the pitch dots up to the end of the picture (C9: nothing after the end)
+// The row of numbers
+void StageView::buildNumbers (const juce::Font& font)
+{
+    // the row of numbers (part3:249-262)
+    const auto& at = envDots_[1];
+    const auto& st = envDots_.back();
+    numText_ = { fms (at.t), pct (at.g), fms (st.t), pct (st.g), fms (relMs_) };
+    double x = geom_.W - kNumRight;
+    const float space = textW (font, " ");
+    const char* groups[] = { "attack", "hold", "release" };
+    const int firstNum[] = { 0, 2, 4 }, lastNum[] = { 2, 4, 5 };
+    for (int gi = 0; gi < 3; ++gi)
+    {
+        x += textW (font, juce::String (groups[gi]) + " ");
+        for (int k = firstNum[gi]; k < lastNum[gi]; ++k)
+        {
+            const float vw = textW (font, numText_[static_cast<std::size_t> (k)]);
+            numRects_[static_cast<std::size_t> (k)] = { static_cast<float> (x) - 2.0f, static_cast<float> (kNumY) - 9.0f, vw + 4.0f, 19.0f };
+            x += vw + space;
+        }
+        x += 14.0;
+    }
+}
+
+// The bands under the wave
+void StageView::buildBands (const juce::Font& font)
+{
+    // the bands (part3:211-216, 236-244): attack, the fall (a bracket with no words), hold, release
+    const auto& at = envDots_[1];
+    const auto& st = envDots_.back();
+    const double ta = at.t, ts = st.t;
+    const bool mute = st.g < 0.005;
+    bandName_ = { "attack", "", "hold", "release" };
+    bandVal_ = { fms (ta) + "  " + pct (at.g), "", fms (ts) + "  " + pct (st.g), fms (relMs_) };
+    const double t0s[] = { 0.0, ta, ts, ts }, t1s[] = { ta, ts, ts, ts + relMs_ };
+    bandMute_ = { false, false, mute, false };
+    double end = geom_.PL - 4.0;
+    const double by = geom_.WB;
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+        bandX0_[i] = static_cast<float> (geom_.xOf (t0s[i]));
+        bandX1_[i] = static_cast<float> (geom_.xOf (t1s[i]));
+        const double lx = std::max (static_cast<double> (bandX0_[i]) + 4.0, end + 8.0);
+        // the fall has no words (v11c): an empty rect (no hit, no plate) that does not push the next label
+        const float lw = bandName_[i].isEmpty() ? 0.0f : std::max (textW (font, bandName_[i]), textW (font, bandVal_[i]));
+        bandRects_[i] = { static_cast<float> (lx), static_cast<float> (by + 7.0), lw, 23.0f };
+        if (lw > 0.0f)
+            end = lx + lw;
+    }
+}
+
+// The pitch dots
+void StageView::buildPitchHandles (double picEnd)
+{
+    // up to the end of the picture (C9: nothing after the end)
     for (std::size_t i = 0; i < pitch_.size(); ++i)
     {
         if (pitch_[i].t > picEnd + kEnd)
@@ -818,8 +832,8 @@ void StageView::paintStatic (juce::Graphics& g) const
         if (bandName_[i].isEmpty())
             continue;
         const auto& r = bandRects_[i];
-        text (g, bandName_[i], r.getX(), by + 13.0, hot ? kE6 : bandMute_[i] ? k444 : k7d);
-        text (g, bandVal_[i], r.getX(), by + 24.0, bandMute_[i] ? k3a : k555);
+        text (g, bandName_[i], r.getX(), by + 13.0, hot ? grey::t1 : bandMute_[i] ? grey::axis : grey::t2);
+        text (g, bandVal_[i], r.getX(), by + 24.0, bandMute_[i] ? grey::lineHi : grey::t3);
     }
 
     // the row of numbers on top (part3:249-262): the words grey, the numbers white with a dotted line under
@@ -831,15 +845,15 @@ void StageView::paintStatic (juce::Graphics& g) const
         {
             const auto& r0 = numRects_[static_cast<std::size_t> (firstNum[gi])];
             const juce::String lab (groups[gi]);
-            text (g, lab, r0.getX() + 2.0f - textW (font, lab + " "), kNumY, k555);
+            text (g, lab, r0.getX() + 2.0f - textW (font, lab + " "), kNumY, grey::t3);
         }
         for (std::size_t k = 0; k < 5; ++k)
         {
             const bool atLimit = limitNum_ == static_cast<int> (k), hot = states_.num == static_cast<int> (k) || atLimit;
             const auto& r = numRects_[k];
             const float x = r.getX() + 2.0f, vw = r.getWidth() - 4.0f, y = static_cast<float> (kNumY) + 7.5f;
-            text (g, numText_[k], x, kNumY, hot ? ampCol : kE6);
-            g.setColour (hot ? ampCol : k555);
+            text (g, numText_[k], x, kNumY, hot ? ampCol : grey::t1);
+            g.setColour (hot ? ampCol : grey::t3);
             g.drawDashedLine ({ x, y, x + vw, y }, dash, 2, 1.0f);
             if (atLimit)
                 text (g, limitSide_ < 0 ? "min" : "max", x, kNumY + 14.0, ampCol);   // part3:287: the word under the number
@@ -1006,7 +1020,7 @@ void StageView::paintHint (juce::Graphics& g) const
     if (area.isEmpty() || ! g.getClipBounds().intersects (area))
         return;
     const auto ampCol = colourOf (Hue::amp);
-    const juce::Colour t1 = kE6, t2 = k7d, sepCol = k444;
+    const juce::Colour t1 = grey::t1, t2 = grey::t2, sepCol = grey::axis;
     struct Part
     {
         juce::String s;
@@ -1079,7 +1093,7 @@ void StageView::paintPlayhead (juce::Graphics& g)
         glow_.draw (g, line, colourOf (Hue::play), kHeldRecipe, key);
         return;
     }
-    g.setColour (kHead);
+    g.setColour (grey::t1);   // S:769
     g.fillRect (static_cast<float> (headX_), top, 1.0f, bottom - top);   // S:769: 1 px line at x + 0.5
 }
 

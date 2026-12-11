@@ -41,11 +41,9 @@ namespace
     }
 
     // A scratch folder in temp, removed at the end of the test.
-    struct Scratch
+    struct Scratch : bd::test::ui_harness::Scratch
     {
-        juce::File dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                             .getChildFile ("zz_W7C_" + juce::String (juce::Random::getSystemRandom().nextInt64()));
-        ~Scratch() { dir.deleteRecursively(); }
+        Scratch() : bd::test::ui_harness::Scratch ("zz_W7C_") {}
     };
 
     // The drag folder of the test: a scratch one instead of ~/Music/Badoom/Drag, the old override back at the end.
@@ -74,9 +72,7 @@ namespace
 
     juce::MouseEvent mouseAt (Logo& l, juce::Point<float> pos, juce::Point<float> down, bool dragged)
     {
-        const juce::Time t = juce::Time::getCurrentTime();
-        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
-                                 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &l, &l, t, down, t, 1, dragged);
+        return bd::test::ui_harness::mouseEvent (l, pos, down, dragged);
     }
 }
 

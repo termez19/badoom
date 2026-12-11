@@ -4,6 +4,7 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstring>
 
 #include "plugin/ui/Theme.h"
 
@@ -58,36 +59,89 @@ namespace
         return h;
     }
 
-    // One box blur of radius r over n bytes (zero outside), rounded. in and out must not overlap.
-    void box1d (const std::uint8_t* in, std::uint8_t* out, int n, int r) noexcept
+    // The blur works on kLanes neighbouring lines at once: a tile keeps element i of line l at [i * kLanes + l], so one step
+    // of the sliding window is the same add, subtract and divide on kLanes bytes in a row (the compiler makes vector code of
+    // it) and the memory is read in order whether the lines are rows or columns.
+    constexpr int kLanes = 16;
+
+    // (sum + half) / win. Without a divide: x * ceil (2^32 / win) >> 32 is exact while x * win < 2^32 (x <= 255 * win + half,
+    // so win <= 255 is enough; checked for every win and x). Wider windows (a huge sigma) keep the divide.
+    template <bool Fast>
+    inline std::uint8_t divWin (std::uint32_t sum, std::uint32_t half, std::uint32_t win, std::uint64_t mul) noexcept
     {
-        if (r <= 0)
-        {
-            std::copy (in, in + n, out);
-            return;
-        }
+        const std::uint32_t x = sum + half;
+        if constexpr (Fast)
+            return static_cast<std::uint8_t> ((static_cast<std::uint64_t> (x) * mul) >> 32);
+        else
+            return static_cast<std::uint8_t> (x / win);
+    }
+
+    // One box blur of radius r over the n steps of a tile (zero outside), rounded. in and out must not overlap.
+    template <bool Fast>
+    void boxLanesT (const std::uint8_t* in, std::uint8_t* out, int n, int r) noexcept
+    {
         const std::uint32_t win = static_cast<std::uint32_t> (2 * r + 1), half = win / 2;
-        std::uint32_t sum = 0;
+        const std::uint64_t mul = Fast ? ((1ull << 32) + win - 1) / win : 0ull;
+        std::uint32_t sum[kLanes] = {};
         for (int i = 0; i <= std::min (r, n - 1); ++i)
-            sum += in[i];
+            for (int l = 0; l < kLanes; ++l)
+                sum[l] += in[i * kLanes + l];
         for (int x = 0; x < n; ++x)
         {
-            out[x] = static_cast<std::uint8_t> ((sum + half) / win);
+            for (int l = 0; l < kLanes; ++l)
+                out[x * kLanes + l] = divWin<Fast> (sum[l], half, win, mul);
             const int add = x + r + 1, sub = x - r;
             if (add < n)
-                sum += in[add];
+                for (int l = 0; l < kLanes; ++l)
+                    sum[l] += in[add * kLanes + l];
             if (sub >= 0)
-                sum -= in[sub];
+                for (int l = 0; l < kLanes; ++l)
+                    sum[l] -= in[sub * kLanes + l];
         }
     }
 
-    // The three passes in ping-pong between line and tmp (both n bytes); the result ends in line.
-    void blurLine (std::uint8_t* line, std::uint8_t* tmp, int n, const std::array<int, 3>& rad) noexcept
+    void boxLanes (const std::uint8_t* in, std::uint8_t* out, int n, int r) noexcept
     {
-        box1d (line, tmp, n, rad[0]);
-        box1d (tmp, line, n, rad[1]);
-        box1d (line, tmp, n, rad[2]);
-        std::copy (tmp, tmp + n, line);
+        if (r <= 0)
+            std::copy (in, in + static_cast<std::ptrdiff_t> (n) * kLanes, out);
+        else if (2 * r + 1 <= 255)
+            boxLanesT<true> (in, out, n, r);
+        else
+            boxLanesT<false> (in, out, n, r);
+    }
+
+    // The three passes over a tile of n steps, ping-pong between a and b; the result ends in b. Only the steps that can
+    // change are blurred: from the first non-empty step minus the three radii to the last plus the three radii (a box
+    // blur of zeros is zero, so the rest stays as it is). Returns that span [from, to) of steps, {0, 0} for an empty tile.
+    struct Span
+    {
+        int from, to;
+    };
+
+    Span blurTile (std::uint8_t* a, std::uint8_t* b, int n, const std::array<int, 3>& rad) noexcept
+    {
+        static_assert (kLanes == 16);
+        const auto empty = [a] (int i)
+        {
+            std::uint64_t x[2];
+            std::memcpy (x, a + static_cast<std::ptrdiff_t> (i) * kLanes, sizeof x);
+            return (x[0] | x[1]) == 0;
+        };
+        int lo = 0, hi = n - 1;
+        while (lo < n && empty (lo))
+            ++lo;
+        if (lo == n)
+            return { 0, 0 };
+        while (empty (hi))
+            --hi;
+        const int reach = rad[0] + rad[1] + rad[2];
+        const int from = std::max (0, lo - reach), to = std::min (n, hi + 1 + reach);
+        auto* sa = a + static_cast<std::ptrdiff_t> (from) * kLanes;
+        auto* sb = b + static_cast<std::ptrdiff_t> (from) * kLanes;
+        boxLanes (sa, sb, to - from, rad[0]);
+        boxLanes (sb, sa, to - from, rad[1]);
+        boxLanes (sa, sb, to - from, rad[2]);
+        return { from, to };
     }
 
     // Premultiplied add of one layer into the ARGB image: coverage 0..255 of the layer -> channels.
@@ -186,30 +240,52 @@ void glowBlur (std::uint8_t* mask, int w, int h, int stride, float sigma)
     if (rad[0] + rad[1] + rad[2] == 0 || w <= 0 || h <= 0)
         return;
 
-    std::vector<std::uint8_t> a (static_cast<std::size_t> (std::max (w, h))), b (a.size());
+    const auto lanes = static_cast<std::size_t> (kLanes);
+    std::vector<std::uint8_t> a (static_cast<std::size_t> (std::max (w, h)) * lanes), b (a.size());
+    const auto at = [mask, stride] (int y, int x) { return mask + static_cast<std::ptrdiff_t> (y) * stride + x; };
 
-    for (int y = 0; y < h; ++y)
+    // Rows, kLanes at a time: the tile holds them transposed. A tile of empty rows stays empty.
+    for (int y0 = 0; y0 < h; y0 += kLanes)
     {
-        auto* row = mask + static_cast<std::ptrdiff_t> (y) * stride;
-        if (std::all_of (row, row + w, [] (std::uint8_t v) { return v == 0; }))
-            continue;
-        blurLine (row, b.data(), w, rad);
+        const int hb = std::min (kLanes, h - y0);
+        for (int l = 0; l < kLanes; ++l)
+        {
+            if (l < hb)
+            {
+                const auto* s = at (y0 + l, 0);
+                for (int i = 0; i < w; ++i)
+                    a[static_cast<std::size_t> (i) * lanes + static_cast<std::size_t> (l)] = s[i];
+            }
+            else
+                for (int i = 0; i < w; ++i)
+                    a[static_cast<std::size_t> (i) * lanes + static_cast<std::size_t> (l)] = 0;
+        }
+        const auto span = blurTile (a.data(), b.data(), w, rad);
+        for (int l = 0; l < hb; ++l)
+        {
+            auto* d = at (y0 + l, 0);
+            for (int i = span.from; i < span.to; ++i)
+                d[i] = b[static_cast<std::size_t> (i) * lanes + static_cast<std::size_t> (l)];
+        }
     }
 
-    // Columns: gather, blur, scatter. Neighbouring columns share the cache lines of the gather.
-    for (int x = 0; x < w; ++x)
+    // Columns, kLanes at a time: a tile is kLanes neighbouring columns, so the lines are read in order.
+    for (int x0 = 0; x0 < w; x0 += kLanes)
     {
-        std::uint8_t any = 0;
+        const int wb = std::min (kLanes, w - x0);
         for (int y = 0; y < h; ++y)
         {
-            a[static_cast<std::size_t> (y)] = mask[static_cast<std::ptrdiff_t> (y) * stride + x];
-            any |= a[static_cast<std::size_t> (y)];
+            auto* d = &a[static_cast<std::size_t> (y) * lanes];
+            const auto* s = at (y, x0);
+            std::copy (s, s + wb, d);
+            std::fill (d + wb, d + kLanes, std::uint8_t { 0 });
         }
-        if (any == 0)
-            continue;
-        blurLine (a.data(), b.data(), h, rad);
-        for (int y = 0; y < h; ++y)
-            mask[static_cast<std::ptrdiff_t> (y) * stride + x] = a[static_cast<std::size_t> (y)];
+        const auto span = blurTile (a.data(), b.data(), h, rad);
+        for (int y = span.from; y < span.to; ++y)
+        {
+            const auto* s = &b[static_cast<std::size_t> (y) * lanes];
+            std::copy (s, s + wb, at (y, x0));
+        }
     }
 }
 
@@ -349,6 +425,47 @@ void GlowCache::drawAt (juce::Graphics& g, const juce::Path& path, juce::Colour 
     const juce::Graphics::ScopedSaveState state (g);
     g.setOpacity (std::min (opacity, 1.0f));
     g.drawImageTransformed (hit->img.image, juce::AffineTransform::scale (1.0f / scale).translated (static_cast<float> (lay.ox) / scale, static_cast<float> (lay.oy) / scale), false);
+}
+
+// ---- GlowSlot -------------------------------------------------------------------------------------------------------
+
+void GlowSlot::draw (juce::Graphics& g, const juce::Path& path, juce::Colour c, const GlowRecipe& r, std::uint64_t key, int recipeId)
+{
+    if (path.isEmpty())
+        return;
+    const float scale = static_cast<float> (g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int milli = juce::roundToInt (scale * 1000.0f);
+    if (! valid_ || key != key_ || c.getARGB() != argb_ || milli != scaleMilli_ || recipeId != recipeId_)
+    {
+        img_ = GlowCache::bake (path, c, r, scale);
+        key_ = key;
+        argb_ = c.getARGB();
+        scaleMilli_ = milli;
+        recipeId_ = recipeId;
+        valid_ = img_.image.isValid();
+        token_.set (img_.bytes());
+        ++bakes_;
+    }
+    if (! valid_)
+        return;
+    g.drawImageTransformed (img_.image,
+                            juce::AffineTransform::scale (1.0f / scale).translated (static_cast<float> (img_.origin.x) / scale,
+                                                                                   static_cast<float> (img_.origin.y) / scale),
+                            false);
+}
+
+void drawNeon (juce::Graphics& g, GlowCache& cache, const juce::Path& path, juce::Colour c, bool live, bool off, float alpha,
+               std::uint64_t key)
+{
+    if (path.isEmpty())
+        return;
+    if (off)   // S:1670: a plain grey line
+    {
+        g.setColour (juce::Colour (0xff5a5a5a));
+        g.strokePath (path, juce::PathStrokeType (1.0f));
+        return;
+    }
+    cache.draw (g, path, c, live ? kIconLiveRecipe : kIconRecipe, key, alpha);
 }
 
 } // namespace bd::plugin::ui

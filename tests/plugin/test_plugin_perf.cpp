@@ -16,10 +16,12 @@
 
 #include "LegacyRef.h"
 #include "PluginTestSupport.h"
+#include "support/timing.h"
 #include "core/sound.h"
 #include "plugin/PluginProcessor.h"
 
 using namespace bd::test::plugin_support;
+using bd::test::msSince;
 
 namespace
 {
@@ -29,8 +31,6 @@ constexpr double kSr = 48000.0;
 constexpr int kBlock = 512;
 constexpr double kGoalPercent = 1.3;   // C15: the audio thread, of one block
 constexpr double kHeadroom = 3.0;
-
-double msSince (Clock::time_point t0) { return std::chrono::duration<double, std::milli> (Clock::now() - t0).count(); }
 
 // The mean time of one processBlock with a note held (and the preview held when withPreview), as % of the block time. The
 // best of 3 rounds (the least disturbed one).

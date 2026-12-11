@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
 #include "core/ui_math.h"
 #include "core/voice/glide_sync.h"
@@ -23,34 +24,11 @@ using namespace bd::test::plugin_support;
 using namespace bd::test::ui_support;
 using namespace bd::plugin::ui;
 using Catch::Approx;
+using bd::test::ui_harness::UiEnv;
+using bd::test::ui_harness::Watch;
 
 namespace
 {
-    struct Env
-    {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        int begins = 0, ends = 0;
-        UiContext ctx { *proc, anim, [this] { ++begins; }, [this] { ++ends; } };
-    };
-
-    // Counts the gestures the host sees on one parameter.
-    struct GestureLog final : juce::AudioProcessorParameter::Listener
-    {
-        int begins = 0, ends = 0;
-        void parameterValueChanged (int, float) override {}
-        void parameterGestureChanged (int, bool starting) override { (starting ? begins : ends)++; }
-    };
-
-    struct Watch
-    {
-        juce::RangedAudioParameter* p;
-        GestureLog log;
-        Watch (bd::plugin::Processor& proc, const char* id) : p (proc.apvts.getParameter (id)) { p->addListener (&log); }
-        ~Watch() { p->removeListener (&log); }
-    };
-
     juce::String plain (const juce::String& marked) { return stripEmph (marked); }
 
     // A drag of a picture handle: press on it, one move, release.
@@ -94,7 +72,7 @@ namespace
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_defaults")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     // the start: torn, off, the fine values of the character (dirt.js:45-66)
     CHECK (plain (p.readout()).trim() == "torn   off");
@@ -127,7 +105,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_defaults")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_readouts")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     setPlain (*e.proc, "dirtChar", 0);   // ember
     setPlain (*e.proc, "dirtAmount", 60);
@@ -146,7 +124,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_readouts")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_main_node_both_ways")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     Watch wt (*e.proc, "dirtTone"), wb (*e.proc, "dirtBias"), wf (*e.proc, "dirtFine");
 
@@ -163,11 +141,11 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_main_node_both_ways")
     // one gesture per drag, on the UI hooks and at the host
     CHECK (e.begins == 1);
     CHECK (e.ends == 1);
-    CHECK (wt.log.begins == 1);
-    CHECK (wt.log.ends == 1);
-    CHECK (wb.log.begins == 1);
-    CHECK (wf.log.begins == 1);
-    CHECK (wf.log.ends == 1);
+    CHECK (wt.count.begins == 1);
+    CHECK (wt.count.ends == 1);
+    CHECK (wb.count.begins == 1);
+    CHECK (wf.count.begins == 1);
+    CHECK (wf.count.ends == 1);
 
     // parameter -> handle
     const auto moved = handleOf (p.squareA(), 0);
@@ -182,7 +160,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_main_node_both_ways")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_main_node_clamps_and_shift")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     const auto n = handleOf (p.squareA(), 0);
     // far past the end: tone 1, bias 1, the accumulators do not wind up
@@ -204,7 +182,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_main_node_clamps_and_shift")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_second_square_both_ways")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     // break +0.2 (31.2 px right), bite -0.2 (31.2 px down)
     const auto n = handleOf (p.squareB(), 0);
@@ -228,7 +206,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_second_square_both_ways")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_amount_of_the_head")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     const auto head = p.amountBounds();
     const juce::Point<float> on { static_cast<float> (head.getCentreX()), static_cast<float> (head.getCentreY()) };
@@ -249,7 +227,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_amount_of_the_head")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_double_click_defaults")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     setPlain (*e.proc, "dirtAmount", 60);
     const auto n = handleOf (p.squareA(), 0);
@@ -287,7 +265,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_double_click_defaults")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_esc_puts_back")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     setPlain (*e.proc, "dirtAmount", 50);
     Watch wt (*e.proc, "dirtTone"), wf (*e.proc, "dirtFine"), wa (*e.proc, "dirtAmount");
@@ -300,8 +278,8 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_esc_puts_back")
     CHECK (getPlain (*e.proc, "dirtFine") == 0.0);
     CHECK (getPlain (*e.proc, "dirtTone") == Approx (0.0).margin (1e-6));
     CHECK (getPlain (*e.proc, "dirtBias") == Approx (0.3).margin (1e-6));
-    CHECK (wt.log.begins == wt.log.ends);
-    CHECK (wf.log.begins == wf.log.ends);
+    CHECK (wt.count.begins == wt.count.ends);
+    CHECK (wf.count.begins == wf.count.ends);
     CHECK (e.begins == e.ends);
     CHECK (e.begins == 1);
 
@@ -313,7 +291,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_esc_puts_back")
     CHECK (getPlain (*e.proc, "dirtAmount") > 50.0);
     REQUIRE (p.amountCancel());
     CHECK (getPlain (*e.proc, "dirtAmount") == Approx (50.0).margin (1e-3));
-    CHECK (wa.log.begins == wa.log.ends);
+    CHECK (wa.count.begins == wa.count.ends);
     CHECK (e.begins == e.ends);
     // no drag in progress: nothing to cancel (the host closes the panel)
     CHECK_FALSE (p.squareA().cancelGesture());
@@ -322,7 +300,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_esc_puts_back")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_arrows")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     CHECK (p.squareA().arrow (1, 0, false));   // the node of A: left / right = tone, up / down = bias
     CHECK (getPlain (*e.proc, "dirtTone") == Approx (0.05).margin (1e-6));
@@ -342,7 +320,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_arrows")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_characters_and_blurbs")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     CHECK (p.grid().count() == 6);
     CHECK (p.grid().selected() == 2);   // torn
@@ -386,7 +364,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_characters_and_blurbs")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_fine_line")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     // four values (the low guard is not shown), the amount while the number is in the hand
     CHECK (p.fineLineText (PicCanvas::kNone) == "tone 0   bite 70   bias 30   break 55");
@@ -426,7 +404,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_fine_line")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_curve_is_the_real_dirt")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     // off: the picture shows the dirt at the last amount (0.6)
     bd::dirt::DirtParams dp;
@@ -457,7 +435,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_curve_is_the_real_dirt")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_dirt_png")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     for (const float s : { 1.0f, 2.0f })
     {
@@ -508,7 +486,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_note_order")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_defaults")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     CHECK (plain (p.readout()) == "legato   90 ms");
     CHECK (p.mode() == Gl::mLegato);
@@ -533,7 +511,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_defaults")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_readouts")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     setPlain (*e.proc, "glideMode", 0);
     CHECK (plain (p.readout()) == "off");
@@ -559,7 +537,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_readouts")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_host_tempo")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     CHECK (p.hostBpm() == Approx (120.0));
     p.setHostBpm (133.4);
@@ -578,7 +556,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_host_tempo")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_node_drag_ms_both_ways")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     Watch wm (*e.proc, "glideMs"), wmode (*e.proc, "glideMode");
     const auto h = handleOf (p.canvas(), Gl::hG);
@@ -588,9 +566,9 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_node_drag_ms_both_ways")
     CHECK (getPlain (*e.proc, "glideMs") == 245.0);
     CHECK (e.begins == 1);
     CHECK (e.ends == 1);
-    CHECK (wm.log.begins == 1);
-    CHECK (wm.log.ends == 1);
-    CHECK (wmode.log.begins == 0);   // the mode is not touched while it stays on
+    CHECK (wm.count.begins == 1);
+    CHECK (wm.count.ends == 1);
+    CHECK (wmode.count.begins == 0);   // the mode is not touched while it stays on
     // parameter -> handle: ggX(245)
     CHECK (handleOf (p.canvas(), Gl::hG).x == Approx (64.0 + bd::uimath::uOfG (245.0) * 196.0).margin (1e-3));
     setPlain (*e.proc, "glideMs", 1000);
@@ -621,7 +599,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_node_drag_ms_both_ways")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_node_off_and_back")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     const auto h = handleOf (p.canvas(), Gl::hG);
     // left of x0 - 12 = off (a vertical jump); the time stays
@@ -650,7 +628,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_node_off_and_back")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_node_sync_steps")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     setPlain (*e.proc, "glideSync", 1);   // note 1/16 = page note 1
     auto h = handleOf (p.canvas(), Gl::hG);
@@ -675,7 +653,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_node_sync_steps")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_double_click_default")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     setPlain (*e.proc, "glideMs", 400);
     auto h = handleOf (p.canvas(), Gl::hG);
@@ -700,7 +678,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_double_click_default")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_esc_puts_back")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     Watch wm (*e.proc, "glideMs"), wmode (*e.proc, "glideMode");
     auto h = handleOf (p.canvas(), Gl::hG);
@@ -710,7 +688,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_esc_puts_back")
     REQUIRE (p.canvas().cancelGesture());
     CHECK (getPlain (*e.proc, "glideMode") == 1.0);
     CHECK (getPlain (*e.proc, "glideMs") == 90.0);
-    CHECK (wmode.log.begins == wmode.log.ends);
+    CHECK (wmode.count.begins == wmode.count.ends);
     CHECK (e.begins == 1);
     CHECK (e.ends == 1);
     // ms
@@ -719,7 +697,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_esc_puts_back")
     CHECK (getPlain (*e.proc, "glideMs") != 90.0);
     p.canvas().cancelGesture();
     CHECK (getPlain (*e.proc, "glideMs") == 90.0);
-    CHECK (wm.log.begins == wm.log.ends);
+    CHECK (wm.count.begins == wm.count.ends);
     // sync note
     setPlain (*e.proc, "glideSync", 1);
     h = handleOf (p.canvas(), Gl::hG);
@@ -733,7 +711,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_esc_puts_back")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_arrows")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     CHECK (p.canvas().arrow (1, 0, false));   // 90 ms + 0.03 of the axis = 105 (S:1851)
     CHECK (getPlain (*e.proc, "glideMs") == 105.0);
@@ -766,7 +744,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_arrows")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_ms_sync_row")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     CHECK (p.timeRow().count() == 2);
     // to sync: the nearest note value to 90 ms at 120 bpm: 1/16T (83 ms) (S:1272)
@@ -799,7 +777,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_ms_sync_row")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_modes_and_blurbs")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     CHECK (p.modes().count() == 3);
     CHECK (p.modes().getHeight() == 30);
@@ -832,7 +810,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_modes_and_blurbs")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_trigger_style_is_dim")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     CHECK_FALSE (p.modes().isDim (1));
     setPlain (*e.proc, "playStyle", 0);   // trigger
@@ -853,7 +831,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_trigger_style_is_dim")
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_no_repaint_without_change")
 {
     // repaint only on a parameter change or a setView: the same host value again is not a change
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     const auto readout0 = p.readout();
     setPlain (*e.proc, "glideMs", 90);
@@ -866,7 +844,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_no_repaint_without_change")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_b3c_glide_png")
 {
-    Env e;
+    UiEnv e;
     Gl p (e.ctx);
     for (const float s : { 1.0f, 2.0f })
     {

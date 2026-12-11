@@ -10,9 +10,9 @@
 
 namespace bd::dirt {
 
-inline constexpr double kSR = 48000.0;                       // dirt.js:23
-inline constexpr double kTwoPi = 3.141592653589793 * 2.0;    // dirt.js:23 TWO_PI
-inline constexpr double kPi = 3.141592653589793;             // Math.PI
+inline constexpr double kSR = kEngineSr;                     // dirt.js:23
+using jsm::kPi;                                              // Math.PI
+using jsm::kTwoPi;                                           // dirt.js:23 TWO_PI
 inline constexpr double kSqrt1_2 = 0.7071067811865476;       // Math.SQRT1_2
 inline constexpr double kLowHz = 120.0;                      // dirt.js:122 LOW_HZ
 

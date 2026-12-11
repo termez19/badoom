@@ -19,27 +19,17 @@ namespace
     constexpr double kEps = 1e-6;
     constexpr const char* kGapTxt = "   ";   // S:714
 
+    // min (max (v, lo), hi). NOT ui::clampD of UiNum.h (min (hi, max (lo, v))): that one answers lo for a NaN v and +0 for a -0
+    // v at lo = 0, this one keeps v, so the two are not the same function.
     double clampD (double v, double lo, double hi) { return std::min (std::max (v, lo), hi); }
     double dz (double v, double d) { return std::abs (v) <= d ? 0.0 : v - (v < 0 ? -d : d); }   // S:1048
+    // part3 rnd / lvl with jsRound. Not StageEditor.cpp rnd / lvl (std::round): a negative half and the sign of zero differ (StageText.h).
     double rnd (double t) { return t < 10 ? jsRound (t * 10) / 10 : jsRound (t); }   // part3 rnd: 0.1 ms under 10 ms, else 1 ms
     double lvl (double g) { return clampD (jsRound (g * 100) / 100, 0, 1); }        // part3 lvl: 1 %
 
-    // S:475-482: the pitch curve at t (the frequency is interpolated in the log domain). The amp curve is bd::envLevel.
-    double evalPitch (const std::vector<Dot>& pts, double t)
-    {
-        const size_t n = pts.size();
-        if (t <= pts[0].t)
-            return pts[0].v;
-        if (t >= pts[n - 1].t)
-            return pts[n - 1].v;
-        size_t s = 0;
-        while (s < n - 2 && t >= pts[s + 1].t)
-            ++s;
-        const Dot& a = pts[s];
-        const Dot& b = pts[s + 1];
-        const double d = b.t - a.t, x = d > 0 ? (t - a.t) / d : 1, y = dsp::curveY (x, a.c);
-        return std::exp (std::log (a.v) + (std::log (b.v) - std::log (a.v)) * y);
-    }
+    // S:475-482: the pitch curve at t (the frequency interpolated in the log domain, core evalRaw). The amp curve is bd::envLevel.
+    // The state keeps the pitch at 2+ dots of 20..5000 Hz (core cleanDots, the editor clamps 20..2000), so the log is safe.
+    double evalPitch (const std::vector<Dot>& pts, double t) { return dsp::evalRaw (pts, true, t); }
 
     std::string trimZero (std::string s)
     {
@@ -178,7 +168,7 @@ bool CurveEdit::visible (Env e, int i) const noexcept
         return true;
     // C2: an extra dot outside (ta + 1, ts - 1) is not played (it stays in the state); StageView skips it too
     const double t = pts[size_t (i)].t;
-    return t > pts[1].t + kEGap && t < pts[size_t (n - 1)].t - kEGap;
+    return extraPlays (t, pts[1].t, pts[size_t (n - 1)].t);
 }
 
 double CurveEdit::ampAt (double t) const { return bd::envLevel (dAmp_, t); }
@@ -196,8 +186,6 @@ int CurveEdit::segAt (const std::vector<Dot>& pts, double t) const
 }
 
 double CurveEdit::holdMs() const { return s_.amp.back().t; }
-
-double CurveEdit::rLevel() const { return s_.amp.back().v; }
 
 double CurveEdit::picEndMs() const { return s_.amp.back().t + s_.relMs; }
 
@@ -435,7 +423,7 @@ CurveEdit::Hit CurveEdit::hitTest (juce::Point<float> pf, Mods m) const
     // adds a release point: u in (0.03, 0.97), level >= 0.03, 24 px wide, part3:239), the pitch (a bend)
     const auto& a = s_.amp;
     const double ta = a[1].t, ts = a.back().t;
-    double dAmp = t > ta + kEGap && t < ts - kEGap ? std::abs (y - envY (ampAt (t))) : 1e9;
+    double dAmp = extraPlays (t, ta, ts) ? std::abs (y - envY (ampAt (t))) : 1e9;
     double ru = 0;
     bool onRel = false;
     if (dAmp > 1e8 && s_.relMs > 0)

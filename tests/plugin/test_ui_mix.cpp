@@ -10,7 +10,9 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
+#include "support/timing.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/ui/Animator.h"
 #include "plugin/ui/MixStrip.h"
@@ -19,16 +21,11 @@
 using namespace bd::test::plugin_support;
 using namespace bd::plugin::ui;
 using Catch::Matchers::WithinAbs;
+using bd::test::ui_harness::GestureLog;
+using bd::test::ui_harness::UiEnv;
 
 namespace
 {
-    struct GestureLog final : juce::AudioProcessorParameter::Listener
-    {
-        int begins = 0, ends = 0, values = 0;
-        void parameterValueChanged (int, float) override { ++values; }
-        void parameterGestureChanged (int, bool starting) override { (starting ? begins : ends)++; }
-    };
-
     // A view with stems made by hand: lane i is a decaying wave of its own pitch, 1500 ms, top / bottom per 1 ms.
     std::shared_ptr<const bd::WaveView> fakeView (double ms = 1500.0)
     {
@@ -56,17 +53,9 @@ namespace
         return v;
     }
 
-    // CPU time of this thread in ms: the machine may be busy (other builds), the wall clock then lies.
-    double threadCpuMs()
+    struct Rig : UiEnv
     {
-        timespec ts {};
-        clock_gettime (CLOCK_THREAD_CPUTIME_ID, &ts);
-        return static_cast<double> (ts.tv_sec) * 1e3 + static_cast<double> (ts.tv_nsec) * 1e-6;
-    }
-
-    struct Rig
-    {
-        Rig() : proc (makeProcessor()), anim (host), ctx { *proc, anim, {}, {} }, mix (ctx)
+        Rig() : mix (ctx)
         {
             ctx.beginEdit = [this] { ++editBegins; };
             ctx.endEdit = [this] { ++editEnds; };
@@ -78,10 +67,6 @@ namespace
             host.setSize (frame::w, frame::h);
         }
 
-        std::unique_ptr<bd::plugin::Processor> proc;
-        juce::Component host;
-        Animator anim;
-        UiContext ctx;
         MixStrip mix;
         int editBegins = 0, editEnds = 0, loads = 0;
         std::vector<int> opened;
@@ -436,12 +421,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_mix_look_png_and_lane_repaint_frame_at_
             g.addTransform (juce::AffineTransform::scale (2.0f));
             r.mix.paintEntireComponent (g, true);
         }
-        auto file = bd::test::ui_support::snapshotDir().getChildFile ("ui_mix_strip.png");
-        file.deleteFile();
-        juce::FileOutputStream out (file);
-        juce::PNGImageFormat png;
-        CHECK (out.openedOk());
-        CHECK (png.writeImageToStream (img, out));
+        CHECK (bd::test::ui_harness::writePng (img, bd::test::ui_support::snapshotDir().getChildFile ("ui_mix_strip.png")));
     }
 
     // One lane repaint at the scale 2: the clip is the lane (the others are skipped), the native renderer.
@@ -451,7 +431,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_mix_look_png_and_lane_repaint_frame_at_
                 std::vector<double> t;
         for (int i = 0; i < 120; ++i)
         {
-            const double t0 = threadCpuMs();
+            const double t0 = bd::test::cpuMsThread();
             {
                 juce::Graphics g (img);
                 g.addTransform (juce::AffineTransform::scale (scale));
@@ -459,7 +439,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_mix_look_png_and_lane_repaint_frame_at_
                 r.mix.paintEntireComponent (g, true);
             }
             if (i >= 20)   // the first frames bake the caches
-                t.push_back (threadCpuMs() - t0);
+                t.push_back (bd::test::cpuMsThread() - t0);
         }
         std::sort (t.begin(), t.end());
         return t[t.size() / 2];

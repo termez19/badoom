@@ -20,6 +20,7 @@
 
 #include "core/wave_view.h"
 #include "plugin/ui/Glow.h"
+#include "plugin/ui/Gesture.h"
 #include "plugin/ui/LayerNoise.h"
 #include "plugin/ui/LayerSample.h"
 #include "plugin/ui/ModeRow.h"
@@ -114,24 +115,22 @@ public:
 
 private:
     enum { hNoise, hBlip, hTone, hPitch, hOffset, hDecay, hHp, hLp, hCount };
-    struct Hold
-    {
-        ParamBinding* b = nullptr;
-        double start = 0.0;
-        bool open = false;
-    };
 
     void onParam();
-    void put (ParamBinding&, double v);              // one complete gesture of one parameter
-    void grab (int which);                           // remember the start value
-    void drive (int which, double v);                // open on the first call, then set
-    void finishDrag (bool cancel);                   // close what is open; cancel puts the start values back
     void pickWord (int i);
     std::vector<PicHandle> specHandles();
     std::vector<PicHandle> timeHandles();
     PicHandle cutHandle (int id);
     void drawSpectrum (juce::Graphics&, PicCanvas&);
+    void drawSpecFrame (juce::Graphics&);
+    void drawSpecHump (juce::Graphics&, PicCanvas&);
+    void drawSpecSpike (juce::Graphics&);
+    void drawSpecCuts (juce::Graphics&);
     void drawTime (juce::Graphics&, PicCanvas&);
+    void drawTimeAxis (juce::Graphics&);
+    void drawTimeGhost (juce::Graphics&);
+    void drawTimeClick (juce::Graphics&, PicCanvas&);
+    double stemAt (bd::WaveView::Lane, double t, bool topSide) const;
     juce::Colour colour() const;
 
     UiContext& ctx_;
@@ -141,7 +140,7 @@ private:
     GlowSlot glow_;
     std::shared_ptr<const bd::WaveView> view_;
 
-    Hold held_[hCount];
+    DragHold held_[hCount];
     double tx_ = 0.0, ty_ = 0.0;                     // the handle in hand, in picture px
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LayerTick)

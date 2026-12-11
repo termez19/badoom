@@ -164,6 +164,11 @@ public:
     // through beginChangeGesture / setValueNotifyingHost / endChangeGesture, then one pollParams. The Ui part is ignored
     // (a preset or an undo step never resizes the window). Parameters that are not in snapshot.values keep their value.
     void applySnapshot (const state::Snapshot& snapshot);
+    // Message thread, right after construction: the start sound of a new instance, the first factory preset (DEFAULT,
+    // owner 2026-12-11), set as a loaded state is (no gestures). Only createPluginFilter calls it: the constructor keeps
+    // the parameter defaults (Start 808), which tests and the double-click defaults rely on. A host that restores a project
+    // calls setStateInformation after it, so a saved project keeps its own sound.
+    void loadStartSound();
 
     // The editor size and the snap switch, saved in the state's Ui row. w and h are the same values as uiSize().
     struct UiState

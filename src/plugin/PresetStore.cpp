@@ -136,13 +136,13 @@ state::Snapshot toSnapshot (const Preset& preset, const state::Snapshot& current
     SoundSpec spec = preset.spec;
     spec.master.wide.monoCheck = mono >= 0.5;
     Spec4 v4 = fromSpec4 (spec);
-    // Step 5 (three nodes): a FACTORY preset opens with attack, hold and release and no extra dots. The first one (Start 808)
-    // takes the envelope of a fresh plugin (defaultSpec4); the others are fitted to three nodes (envFit3). User presets keep
-    // their dots.
+    // Step 5 (three nodes): a FACTORY preset of the page opens with attack, hold and release and no extra dots. Start 808
+    // takes the envelope of defaultSpec4; the others are fitted to three nodes (envFit3). User presets and the owner's
+    // factory presets (with the env mark, factoryIndexOf -1) keep their dots.
     if (const int fi = factoryIndexOf (preset); fi >= 0)
     {
         SoundSpec& c = v4.curves;
-        if (fi == 0)
+        if (sameName (factoryPresets()[static_cast<std::size_t> (fi)].name, "Start 808"))
         {
             const SoundSpec d = defaultSpec4();
             c.amp = d.amp;

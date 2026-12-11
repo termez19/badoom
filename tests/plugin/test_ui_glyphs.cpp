@@ -12,13 +12,16 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
+#include "support/timing.h"
 #include "plugin/ui/Glow.h"
 #include "plugin/ui/Glyphs.h"
 #include "plugin/ui/Theme.h"
 
 using namespace bd::test::plugin_support;
 using namespace bd::plugin::ui;
+using bd::test::ui_harness::blackImage;
 
 namespace
 {
@@ -26,14 +29,6 @@ namespace
                                          Setting::filter, Setting::wide, Setting::clip, Setting::layer };
     constexpr IconLook::State kAllStates[] = { IconLook::off, IconLook::hover, IconLook::on, IconLook::open, IconLook::dim, IconLook::dis };
     const char* const kStateNames[] = { "off", "hover", "on", "open", "dim", "dis" };
-
-    juce::Image blackImage (int w, int h)
-    {
-        juce::Image img (juce::Image::ARGB, w, h, true, juce::NativeImageType());
-        juce::Graphics g (img);
-        g.fillAll (juce::Colours::black);
-        return img;
-    }
 
     bool inside (const juce::Path& p, float w, float h)
     {
@@ -67,12 +62,8 @@ namespace
 
     juce::File writePng (const juce::Image& img, const juce::String& name)
     {
-        auto file = bd::test::ui_support::snapshotDir().getChildFile (name + ".png");
-        file.deleteFile();
-        juce::FileOutputStream out (file);
-        juce::PNGImageFormat png;
-        if (! out.openedOk() || ! png.writeImageToStream (img, out))
-            file.deleteFile();
+        const auto file = bd::test::ui_support::snapshotDir().getChildFile (name + ".png");
+        bd::test::ui_harness::writePng (img, file);   // false = no file, the caller checks exists()
         return file;
     }
 
@@ -391,7 +382,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_glyphs_dirt_drag_bakes_a_few_glows_not_
             in.dirt.amount = i / 200.0;
             drawSettingGlyph (g, Setting::dirt, { 0.0f, 0.0f, 100.0f, 80.0f }, in, { IconLook::on, 0.0f });
         }
-    const double perFrame = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count() / 800.0;
+    const double perFrame = bd::test::msSince (t0) / 800.0;
     const auto s = glyphCacheStats();
     std::printf ("ui_glyphs drag: %.3f ms per frame (800 frames, 1x), %d glow bakes, %d path builds, glow bytes %zu\n", perFrame, s.glowBakes,
                  s.pathBuilds, s.glowBytes);

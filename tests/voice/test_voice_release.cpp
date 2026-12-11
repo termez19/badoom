@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "core/dsp/curves.h"
+#include "support/bits.h"
 #include "voice/voice_test_support.h"
 
 using namespace bd;
@@ -37,10 +38,7 @@ double gTime (double u, double c, double ms)
 // The held level after the hold point (the loop's frozen envelope times the amplitude).
 const double kHeld = kAmp * envAt (0.2);
 
-bool sameBits (const std::vector<float>& a, const std::vector<float>& b)
-{
-    return a.size() == b.size() && std::memcmp (a.data(), b.data(), a.size() * sizeof (float)) == 0;
-}
+using bd::test::sameBits;
 
 // Like render(), but calls `change` at the start of the block that holds sample `at` (before its events).
 std::vector<float> renderWith (VoiceEngine& eng, std::vector<Ev> evs, int total, int at, const std::function<void()>& change)

@@ -9,7 +9,7 @@ namespace bd::dsp
 
 namespace
 {
-    constexpr double kPi = 3.141592653589793; // Math.PI
+    using jsm::kPi;
 }
 
 // kick.js:431-440

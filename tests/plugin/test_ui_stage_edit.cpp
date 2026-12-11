@@ -121,8 +121,7 @@ namespace
 
         juce::MouseEvent ev (juce::Point<float> p, int flags, int clicks, bool dragged) const
         {
-            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys (flags), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                     &c, &c, t, downPos, t, clicks, dragged);
+            return bd::test::ui_harness::mouseEvent (c, p, downPos, dragged, juce::ModifierKeys (flags), clicks, t);
         }
         static constexpr int kLeft = juce::ModifierKeys::leftButtonModifier;
         static constexpr int kShift = juce::ModifierKeys::shiftModifier;

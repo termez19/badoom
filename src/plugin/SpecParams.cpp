@@ -15,9 +15,9 @@ namespace
 {
     std::size_t indexOfId (const char* id)
     {
-        const ParamDef* d = findParam (id);
-        jassert (d != nullptr);
-        return static_cast<std::size_t> (d - paramDefs().data());
+        const auto i = paramIndex (id);
+        jassert (i.has_value());
+        return i.value_or (0);
     }
 
     // The same reading as Processor::currentSpec: the plain value snapped to its step, or the index of a choice.
@@ -32,7 +32,7 @@ namespace
         }
         int index (const char* id, int count) const
         {
-            return std::clamp (static_cast<int> (std::lround (v[indexOfId (id)])), 0, count - 1);
+            return choiceIndex (static_cast<double> (v[indexOfId (id)]), count);
         }
         bool on (const char* id) const { return v[indexOfId (id)] >= 0.5f; }
     };

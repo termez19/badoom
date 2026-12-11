@@ -57,6 +57,14 @@ std::vector<json::Value> cases(const json::Value& manifest, const std::string& k
     return out;
 }
 
+Tier tierOf(const json::Value& c) { return c.str("tier") == "D" ? Tier::D : Tier::K; }
+
+const json::Value* findCase(const std::vector<json::Value>& cs, const std::string& id) {
+    for (const json::Value& c : cs)
+        if (c.str("id") == id) return &c;
+    return nullptr;
+}
+
 std::vector<json::Value> cases(const std::string& kind) { return cases(loadManifest(), kind); }
 
 bool tryLoadF64(const fs::path& path, std::vector<double>& out, std::string& error) {

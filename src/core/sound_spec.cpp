@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "core/dsp/curves.h"
 #include "core/jsmath.h"
 #include "core/jsval.h"
 #include "core/voice/glide_sync.h"
@@ -12,8 +13,11 @@ namespace bd {
 
 namespace {
 
+using jsval::child;
 using jsval::clamp;
 using jsval::num;
+using jsval::pick;
+using jsval::section;
 
 constexpr double kLMin = 30, kLMax = 3000;  // synth-dirt.html:151
 constexpr double kGap = 0.5;                // synth-dirt.html:151
@@ -31,80 +35,14 @@ constexpr const char* kNoiseLens[] = {"short", "note"};
 constexpr double kDbMin = -60, kDbMax = 12;  // mix lanes (PLAN v3.1 C1)
 constexpr const char* kWaveNames[] = {"sine", "triangle", "saw", "square"};
 
-const json::Value* child(const json::Value& parent, std::string_view key) { return parent.find(key); }
-
-template <class E, std::size_t N>
-E pickName(const json::Value* v, const char* const (&names)[N], E def) {
-    const std::string* s = jsval::strOf(v);
-    if (s == nullptr) return def;
-    for (std::size_t i = 0; i < N; ++i)
-        if (*s == names[i]) return static_cast<E>(i);
-    return def;
-}
-
-// kick.js:216-220
-double curveY(double x, double c) {
-    const double k = c * 10;
-    if (k > -1e-4 && k < 1e-4) return x;
-    return (jsm::exp(k * x) - 1) / (jsm::exp(k) - 1);
-}
-
-// synth-dirt.html:262-269 (ref/js/takes.js evalRaw); pts has at least 2 dots
-double evalRaw(const std::vector<Dot>& pts, bool logDomain, double t) {
-    const std::size_t n = pts.size();
-    if (t <= pts[0].t) return pts[0].v;
-    if (t >= pts[n - 1].t) return pts[n - 1].v;
-    std::size_t s = 0;
-    while (s < n - 2 && t >= pts[s + 1].t) ++s;
-    const Dot& a = pts[s];
-    const Dot& b = pts[s + 1];
-    const double d = b.t - a.t;
-    const double x = d > 0 ? (t - a.t) / d : 1;
-    const double y = curveY(x, a.c);
-    return logDomain ? jsm::exp(jsm::log(a.v) + (jsm::log(b.v) - jsm::log(a.v)) * y) : a.v + (b.v - a.v) * y;
-}
-
 // holdOut (amp only): the index of the first dot flagged "hold": true that is not the first dot after the clean (the last one
 // may be the sustain, PLAN v3.1 C2; the flag travels with its dot through the sort and the cut); -1 when there is none.
+// A missing or short list is the default as it is (not cleaned again).
 std::vector<Dot> cleanDots(const json::Value* pts, double lo, double hi, std::string_view key,
                            const std::vector<Dot>& def, int* holdOut = nullptr) {
     if (holdOut != nullptr) *holdOut = -1;
     if (pts == nullptr || !pts->isArray() || pts->items().size() < 2) return def;
-    std::vector<std::pair<Dot, bool>> tmp;
-    for (const json::Value& p : pts->items()) {
-        Dot d;
-        d.t = clamp(num(child(p, "t"), 0), 0, kTMax);
-        d.v = clamp(num(child(p, key), lo), lo, hi);
-        d.c = clamp(num(child(p, "c"), 0), -1, 1);
-        const json::Value* h = holdOut != nullptr ? child(p, "hold") : nullptr;
-        tmp.emplace_back(d, jsval::isTrue(h));
-    }
-    std::stable_sort(tmp.begin(), tmp.end(), [](const auto& a, const auto& b) { return a.first.t < b.first.t; });
-    if (tmp.size() > 8) tmp.resize(8);
-    tmp[0].first.t = 0;
-    std::vector<Dot> out;
-    for (const auto& q : tmp) out.push_back(q.first);
-    if (holdOut != nullptr)
-        for (std::size_t i = 1; i < tmp.size(); ++i)
-            if (tmp[i].second) {
-                *holdOut = static_cast<int>(i);
-                break;
-            }
-    return out;
-}
-
-json::Value dotsJson(const std::vector<Dot>& dots, const char* key, int hold = -1) {
-    json::Value a = json::Value::array();
-    for (std::size_t i = 0; i < dots.size(); ++i) {
-        const Dot& d = dots[i];
-        json::Value o = json::Value::object();
-        o.set("t", d.t);
-        o.set(key, d.v);
-        o.set("c", d.c);
-        if (static_cast<int>(i) == hold) o.set("hold", true);
-        a.push(std::move(o));
-    }
-    return a;
+    return readDots(*pts, key, lo, hi, kTMax, holdOut != nullptr, holdOut);
 }
 
 std::optional<double> fineKey(const json::Value* fine, std::string_view key, double lo, double hi) {
@@ -116,7 +54,7 @@ std::optional<double> fineKey(const json::Value* fine, std::string_view key, dou
 // kick.js:83-116 ranges; a missing or wrong-typed key takes the default, an unknown type or source too
 void readLayer(const json::Value& in, SoundSpec::Layer& out) {
     const SoundSpec::Layer def;
-    if (const json::Value* n = in.find("noise"); n != nullptr && n->isObject()) {
+    if (const json::Value* n = section(in, "noise")) {
         auto& o = out.noise;
         o.level = clamp(num(n->find("level"), def.noise.level), 0, 3);
         const std::string* ty = jsval::strOf(n->find("type"));
@@ -131,17 +69,17 @@ void readLayer(const json::Value& in, SoundSpec::Layer& out) {
         o.attack = clamp(num(n->find("attack"), def.noise.attack), 0, 200);
         o.hold = clamp(num(n->find("hold"), def.noise.hold), 0, 2000);
         o.decay = clamp(num(n->find("decay"), def.noise.decay), 1, 3000);
-        o.len = pickName(n->find("len"), kNoiseLens, def.noise.len);
+        o.len = pick(n->find("len"), kNoiseLens, def.noise.len);
     }
-    if (const json::Value* h = in.find("hit"); h != nullptr && h->isObject()) {
+    if (const json::Value* h = section(in, "hit")) {
         auto& o = out.hit;
-        o.source = pickName(h->find("source"), kHitSources, SoundSpec::Layer::Hit::Source::off);
+        o.source = pick(h->find("source"), kHitSources, SoundSpec::Layer::Hit::Source::off);
         o.level = clamp(num(h->find("level"), def.hit.level), 0, 1.5);
         o.offset = clamp(num(h->find("offset"), def.hit.offset), 0, 20);
         o.hp = clamp(num(h->find("hp"), def.hit.hp), 20, 5000);
         o.lp = clamp(num(h->find("lp"), def.hit.lp), 200, 20000);
         if (const json::Value* f = h->find("follow"); f != nullptr && f->isBool()) o.follow = f->asBool();
-        if (const json::Value* c = h->find("click"); c != nullptr && c->isObject()) {
+        if (const json::Value* c = section(h, "click")) {
             o.click.noise = clamp(num(c->find("noise"), def.hit.click.noise), 0, 1);
             o.click.blip = clamp(num(c->find("blip"), def.hit.click.blip), 0, 1);
             o.click.decay = clamp(num(c->find("decay"), def.hit.click.decay), 0.5, 60);
@@ -149,7 +87,7 @@ void readLayer(const json::Value& in, SoundSpec::Layer& out) {
             o.click.pitch = clamp(num(c->find("pitch"), def.hit.click.pitch), 100, 5000);
         }
         o.sample = nullptr;
-        if (const json::Value* sm = h->find("sample"); sm != nullptr && sm->isObject()) {
+        if (const json::Value* sm = section(h, "sample")) {
             const std::string* b64 = jsval::strOf(sm->find("b64"));
             const json::Value* srV = sm->find("sr");
             // sr must be a number in the plan range 8000..384000 (not clamped: a wrong rate is not a usable sample)
@@ -226,7 +164,7 @@ SoundSpec::Mix readMix(const json::Value& in) {
     readLane(in.find("hit"), m.hit);
     readLane(in.find("noise"), m.noise);
     readLane(in.find("sub"), m.sub);
-    if (const json::Value* sm = in.find("sample"); sm != nullptr && sm->isObject()) {
+    if (const json::Value* sm = section(in, "sample")) {
         readLane(sm, m.sample);
         m.sample.offset = clamp(num(sm->find("offset"), m.sample.offset), 0, 20);
         m.sample.hp = clamp(num(sm->find("hp"), m.sample.hp), 20, 5000);
@@ -263,7 +201,7 @@ std::shared_ptr<const LayerSample> notePcm(const std::shared_ptr<const LayerSamp
     // PLAN 4.1: play the sample as if it were recorded at srIn = 48000 * 2^(semi/12) and bring it back to 48 kHz: pitch up
     // = shorter. Whole rates, so +12 is exactly 96000 -> 48000 (half) and -12 is 24000 -> 48000 (double). Only the head
     // that the render can use (the sound length) is computed: each resampled sample is independent of the others.
-    constexpr int kSr = 48000;
+    constexpr int kSr = static_cast<int>(kEngineSr);
     const int srIn = static_cast<int>(jsRound(kSr * jsm::pow(2, semi / 12.0)));
     const std::size_t cap = static_cast<std::size_t>(std::max(1.0, jsRound(lengthMs * 48)));
     // The render takes the pcm as it is (renderK does not encode the sample): the copy holds only the resampled pcm (finite
@@ -336,9 +274,8 @@ SoundSpec fromJson(const json::Value& rawIn) {
     s.pitch = cleanDots(child(r, "pitch"), 20, 5000, "f", f.pitch);
     s.amp = cleanDots(child(r, "amp"), 0, 1, "g", f.amp, &s.ampHold);
     s.env = static_cast<int>(clamp(jsRound(num(child(r, "env"), 0)), 0, 1000000));
-    const json::Value* rel = child(r, "release");
-    if (rel != nullptr && rel->isObject()) {
-        s.release.mode = pickName(rel->find("mode"), kReleaseModes, SoundSpec::Release::Mode::curve);
+    if (const json::Value* rel = section(r, "release")) {
+        s.release.mode = pick(rel->find("mode"), kReleaseModes, SoundSpec::Release::Mode::curve);
         // v4 (env >= 1) releases run 0.5..4000 ms (envReleaseMs); the page path (env 0) keeps 0..2000 exactly
         s.release.ms = s.env >= 1 ? clamp(num(rel->find("ms"), f.release.ms), 0.5, 4000) : clamp(num(rel->find("ms"), f.release.ms), 0, 2000);
         s.release.c = clamp(num(rel->find("c"), f.release.c), -1, 1);
@@ -353,25 +290,21 @@ SoundSpec fromJson(const json::Value& rawIn) {
             relNormalize(s.release.pts);
         }
     }
-    const json::Value* layer = child(r, "layer");
-    if (layer != nullptr && layer->isObject()) readLayer(*layer, s.layer);
-    if (const json::Value* mix = child(r, "mix"); mix != nullptr && mix->isObject()) s.mix = readMix(*mix);
+    if (const json::Value* layer = section(r, "layer")) readLayer(*layer, s.layer);
+    if (const json::Value* mix = section(r, "mix")) s.mix = readMix(*mix);
     s.length = clamp(num(child(r, "length"), f.length), kLMin, kLMax);
-    s.wave = pickName(child(r, "wave"), kWaveNames, Wave::Sine);
+    s.wave = pick(child(r, "wave"), kWaveNames, Wave::Sine);
     s.bend = clamp(num(child(r, "bend"), 0), -1, 1);
 
-    const json::Value* sub = child(r, "sub");
-    if (sub != nullptr && sub->isObject()) {
+    if (const json::Value* sub = section(r, "sub")) {
         s.sub.on = jsval::truthy(sub->find("on"), true);
         s.sub.db = clamp(num(sub->find("db"), -6), kSubMin, 0);
         s.sub.octave = static_cast<int>(clamp(jsRound(num(sub->find("octave"), 0)), -2, 0) + 0.0);
     }
-    const json::Value* dirtV = child(r, "dirt");
-    if (dirtV != nullptr && dirtV->isObject()) {
+    if (const json::Value* dirtV = section(r, "dirt")) {
         s.dirt.amount = clamp(num(dirtV->find("amount"), 0), 0, 1);
         if (const std::string* id = jsval::strOf(dirtV->find("character"))) dirt::parseCharacter(*id, s.dirt.character);
-        const json::Value* fine = dirtV->find("fine");
-        if (fine != nullptr && fine->isObject()) {
+        if (const json::Value* fine = section(dirtV, "fine")) {
             DirtFineSpec fs;
             fs.tone = fineKey(fine, "tone", -1, 1);
             fs.bite = fineKey(fine, "bite", 0, 1);
@@ -381,31 +314,26 @@ SoundSpec fromJson(const json::Value& rawIn) {
             s.dirt.fine = fs;
         }
     }
-    const json::Value* glide = child(r, "glide");
-    if (glide != nullptr && glide->isObject()) {
-        s.glide.mode = pickName(glide->find("mode"), kGlideModes, GlideMode::legato);
+    if (const json::Value* glide = section(r, "glide")) {
+        s.glide.mode = pick(glide->find("mode"), kGlideModes, GlideMode::legato);
         s.glide.ms = clamp(num(glide->find("ms"), 90), 0, 1000);
         s.glide.sync = glide->find("sync") != nullptr ? glide->find("sync")->asBool(false) : false;
         if (const std::string* label = jsval::strOf(glide->find("note"))) s.glide.note = glideNoteFromLabel(*label);
     }
-    const json::Value* mst = child(r, "master");
-    if (mst != nullptr && mst->isObject()) {
+    if (const json::Value* mst = section(r, "master")) {
         auto& m = s.master;
-        const json::Value* fl = mst->find("filter");
-        if (fl != nullptr && fl->isObject()) {
+        if (const json::Value* fl = section(mst, "filter")) {
             m.filter.amount = num(fl->find("amount"), 0);
             m.filter.slope = static_cast<int>(clamp(jsRound(num(fl->find("slope"), 12)), -1000, 1000));
             m.filter.res = num(fl->find("res"), 0);
             m.filter.keepSub = fl->find("keepSub") != nullptr ? fl->find("keepSub")->asBool(false) : false;
         }
-        const json::Value* wd = mst->find("wide");
-        if (wd != nullptr && wd->isObject()) {
+        if (const json::Value* wd = section(mst, "wide")) {
             m.wide.amount = num(wd->find("amount"), 0);
             m.wide.xover = num(wd->find("xover"), 1500);
             m.wide.monoCheck = wd->find("monoCheck") != nullptr ? wd->find("monoCheck")->asBool(false) : false;
         }
-        const json::Value* ou = mst->find("out");
-        if (ou != nullptr && ou->isObject()) {
+        if (const json::Value* ou = section(mst, "out")) {
             m.out.push = num(ou->find("push"), 0);
             if (const std::string* mode = jsval::strOf(ou->find("mode"))) {
                 if (!master::modeFromName(*mode, m.out.mode)) m.out.mode = master::MasterSettings::Mode::limit;
@@ -417,7 +345,7 @@ SoundSpec fromJson(const json::Value& rawIn) {
         s.master = master::normalize(s.master);
     }
     s.outDb = clamp(num(child(r, "outDb"), 0), -24, 6);
-    s.playStyle = pickName(child(r, "playStyle"), kPlayStyles, PlayStyle::note);
+    s.playStyle = pick(child(r, "playStyle"), kPlayStyles, PlayStyle::note);
     return s;
 }
 
@@ -535,7 +463,7 @@ LengthResult applyLength(const SoundSpec& spec, double L) {
         while (s + 2 < pitch.size() && Lc >= pitch[s + 1].t) ++s;
         const Dot a = pitch[s];
         const double u = (Lc - a.t) / (pitch[s + 1].t - a.t);
-        const double v = evalRaw(pitch, true, Lc);
+        const double v = dsp::evalRaw(pitch, true, Lc);
         pitch.resize(s + 1);
         if (Lc - a.t < kGap && s > 0) {
             pitch[s].t = Lc;

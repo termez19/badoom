@@ -2,7 +2,8 @@ include(${catch2_SOURCE_DIR}/extras/Catch.cmake)
 
 set(BADOOM_GOLDEN_DIR "${CMAKE_BINARY_DIR}/golden")
 
-# (a) Test helpers: golden loaders, signals, temp dirs. Helpers only, never TEST_CASE here
+# (a) Test helpers: golden loader and init (support/*.cpp) and the header-only helpers (support/*.h: spec, hash,
+#     bits, timing, tempdir, wav_build; include them as "support/x.h"). Helpers only, never TEST_CASE here
 #     (a static library drops self-registering tests at link time).
 file(GLOB_RECURSE BADOOM_TEST_SUPPORT_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/support/*.cpp)
 add_library(badoom_test_support STATIC ${BADOOM_TEST_SUPPORT_SOURCES})

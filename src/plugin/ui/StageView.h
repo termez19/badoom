@@ -153,7 +153,6 @@ public:
 
     // Tests and the tool.
     const std::vector<juce::Rectangle<int>>& playRepaintsForTest() const noexcept { return playRepaints_; }
-    int glowBakesForTest() const noexcept { return glow_.bakes(); }
     int staticBuildsForTest() const noexcept { return staticBuilds_; }
     std::size_t cacheBytesForTest() const noexcept { return glow_.bytes() + handleGlow_.bytes() + staticToken_.bytes(); }
     bool playWantedForTest() const noexcept { return playWanted_; }
@@ -169,11 +168,17 @@ private:
     void applyView (double v, bool easing);
     void notifyView (bool easing);
     void rebuildPaths();
+    // The parts of rebuildPaths, called in this order (the handles keep their order: envelope, release points, release, bends, pitch).
+    void buildPitchPath (bool env, double picEnd);
+    void buildAmpPaths (double picEnd);
+    void buildEnvHandles();
+    void buildNumbers (const juce::Font&);
+    void buildBands (const juce::Font&);
+    void buildPitchHandles (double picEnd);
     void ensurePaths() const;
     void retarget();
     void setTargetView (double target, bool now = false);
     double targetView() const noexcept;
-    void layoutEnv();
     void buildStatic (float scale);
     void paintStatic (juce::Graphics&) const;
     void paintHandles (juce::Graphics&) const;
@@ -207,7 +212,7 @@ private:
          envFitted_ = false;
     DotStates states_;
 
-    // The envelope as drawn (layoutEnv, with the paths): the dots that play (C2: extra dots outside (ta + 1, ts - 1) are
+    // The envelope as drawn (rebuilt with the paths): the dots that play (C2: extra dots outside (ta + 1, ts - 1) are
     // skipped), the hold index, the handles, the words of the numbers and the bands.
     struct EnvDot
     {

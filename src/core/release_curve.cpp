@@ -4,12 +4,13 @@
 
 #include "core/dsp/curves.h"
 #include "core/jsmath.h"
+#include "core/jsval.h"
 
 namespace bd {
 
 namespace {
 
-double clampD(double v, double lo, double hi) noexcept { return v < lo ? lo : (v > hi ? hi : v); }
+using jsval::clamp;
 double round3(double v) noexcept { return jsRound(v * 1000) / 1000; }
 double round2(double v) noexcept { return jsRound(v * 100) / 100; }
 
@@ -56,7 +57,7 @@ int relInsert(std::vector<RelPt>& pts, double& c0, double u) {
 bool relRemove(std::vector<RelPt>& pts, double& c0, int i) {
     if (i < 0 || i >= static_cast<int>(pts.size())) return false;
     double& left = i == 0 ? c0 : pts[i - 1].c;
-    left = clampD(round2(left + pts[i].c), -1, 1);
+    left = clamp(round2(left + pts[i].c), -1, 1);
     pts.erase(pts.begin() + i);
     return true;
 }
@@ -68,10 +69,10 @@ int relNormalize(RelPt* p, int n) noexcept {
     for (int i = 0; i < n && m < kRelMaxPts; ++i) {
         RelPt q = p[i];
         if (!std::isfinite(q.u) || !std::isfinite(q.k)) continue;
-        q.u = clampD(q.u, kRelGap, 1 - kRelGap);
+        q.u = clamp(q.u, kRelGap, 1 - kRelGap);
         if (q.u - prev < kRelGap - kGapSlack) continue;
-        q.k = clampD(q.k, 0, 1);
-        q.c = std::isnan(q.c) ? 0.0 : clampD(q.c, -1, 1);
+        q.k = clamp(q.k, 0, 1);
+        q.c = std::isnan(q.c) ? 0.0 : clamp(q.c, -1, 1);
         p[m++] = q;
         prev = q.u;
     }

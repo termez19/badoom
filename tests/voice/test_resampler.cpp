@@ -1,4 +1,6 @@
 #include "core/voice/resampler.h"
+#include "support/bits.h"
+#include "support/timing.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -172,8 +174,7 @@ TEST_CASE ("resampler_speed_one_second_at_96k_step_half")
         const auto t0 = std::chrono::steady_clock::now();
         for (int k = 0; k < outLen; ++k)
             sink += r.read (acc, 100.25 + k * 0.5, 0.5);
-        const auto t1 = std::chrono::steady_clock::now();
-        ms = std::min (ms, std::chrono::duration<double, std::milli> (t1 - t0).count());
+        ms = std::min (ms, bd::test::msSince (t0));
     }
     std::printf ("resampler speed: %.2f ms for 1 s at 96 kHz (sink %g)\n", ms, static_cast<double> (sink));
 #ifdef NDEBUG
@@ -185,10 +186,7 @@ TEST_CASE ("resampler_speed_one_second_at_96k_step_half")
 
 namespace {
 
-bool sameBits (float a, float b)
-{
-    return std::memcmp (&a, &b, sizeof (float)) == 0;
-}
+using bd::test::sameBits;
 
 }  // namespace
 

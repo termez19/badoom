@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -19,6 +20,9 @@ inline double clamp(double v, double lo, double hi) noexcept { return v < lo ? l
 inline double num(const json::Value* v, double d) noexcept {
     return v != nullptr && v->isNumber() && std::isfinite(v->asNum()) ? v->asNum() : d;
 }
+
+// num(v, d) for a plain double (master.js:22): a finite number or the default.
+inline double num(double v, double d) noexcept { return std::isfinite(v) ? v : d; }
 
 // v === true
 inline bool isTrue(const json::Value* v) noexcept { return v != nullptr && v->isBool() && v->asBool(); }
@@ -39,6 +43,29 @@ inline bool truthy(const json::Value* v, bool def) noexcept {
 
 // String value of a key when it is a string, else nullptr.
 inline const std::string* strOf(const json::Value* v) noexcept { return v != nullptr && v->isString() ? &v->asStr() : nullptr; }
+
+// The member `key` of a raw object. A missing or non-object parent gives nullptr (Value::find already does that).
+inline const json::Value* child(const json::Value* parent, std::string_view key) noexcept {
+    return parent != nullptr ? parent->find(key) : nullptr;
+}
+inline const json::Value* child(const json::Value& parent, std::string_view key) noexcept { return parent.find(key); }
+
+// An object section of the raw input (a non-object counts as missing).
+inline const json::Value* section(const json::Value* parent, std::string_view key) noexcept {
+    const json::Value* v = child(parent, key);
+    return v != nullptr && v->isObject() ? v : nullptr;
+}
+inline const json::Value* section(const json::Value& parent, std::string_view key) noexcept { return section(&parent, key); }
+
+// A string value that names one of `names` gives that index as E; anything else (missing, wrong type, unknown) gives `def`.
+template <class E, std::size_t N>
+E pick(const json::Value* v, const char* const (&names)[N], E def) {
+    const std::string* s = strOf(v);
+    if (s == nullptr) return def;
+    for (std::size_t i = 0; i < N; ++i)
+        if (*s == names[i]) return static_cast<E>(i);
+    return def;
+}
 
 // parseNote (kick.js:33-41): a number stays, 'C1' / 'c#2' / 'Eb-1' becomes a MIDI number (C-1 = 0), else nothing.
 inline std::optional<double> parseNote(const json::Value* v) {

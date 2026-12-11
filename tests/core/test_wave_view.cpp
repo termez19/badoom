@@ -19,15 +19,12 @@
 #include "core/sound_spec.h"
 #include "core/voice/played_render.h"
 #include "core/wave_view.h"
+#include "support/spec_helpers.h"
+#include "support/timing.h"
+
+using bd::test::specFrom;
 
 namespace {
-
-bd::SoundSpec specFrom(const std::string& text) {
-    std::string err;
-    bd::json::Value v = bd::json::parse(text, err);
-    REQUIRE(err.empty());
-    return bd::fromJson(v);
-}
 
 // A factory preset of the page (synth-fine.html:2175-2200) as SoundSpec JSON. The page root filter / wide / clip go to master.
 struct Preset {
@@ -340,7 +337,7 @@ TEST_CASE("wave_view_cost_3000ms", "[wave_view]") {
     for (int k = 0; k < 3; k++) {
         const auto a = std::chrono::steady_clock::now();
         const auto wv = bd::makeWaveView(*r.take, r.pm, spec);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
+        const double ms = bd::test::msSince(a);
         best = std::min(best, ms);
         REQUIRE(wv->raw.size() == r.take->o.size());
     }
@@ -467,7 +464,7 @@ TEST_CASE("wave_view_with_release_moves_the_end_only", "[wave_view]") {
     for (int k = 0; k < 5; k++) {
         const auto t0 = std::chrono::steady_clock::now();
         const auto c = bd::withRelease(*wv, 40.0 + k, 0.2);
-        best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        best = std::min(best, bd::test::msSince(t0));
         REQUIRE(c->played.back() == 0.0f);
     }
     std::printf("withRelease, played %.0f ms (take %.0f ms): best of 5 = %.2f ms\n", wv->playedEndMs, r.take->len, best);
@@ -560,7 +557,7 @@ TEST_CASE("wave_view_cost_of_played_and_stems", "[wave_view]") {
         for (int k = 0; k < 3; k++) {
             const auto t0 = std::chrono::steady_clock::now();
             fn();
-            best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            best = std::min(best, bd::test::msSince(t0));
         }
         return best;
     };
@@ -580,10 +577,10 @@ TEST_CASE("wave_view_cost_of_played_and_stems", "[wave_view]") {
             const Rendered r2 = renderRoot(s2);
             auto t0 = std::chrono::steady_clock::now();
             const auto a = bd::makeWaveView(*r2.take, r2.pm, s2);
-            tMiss = std::min(tMiss, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            tMiss = std::min(tMiss, bd::test::msSince(t0));
             t0 = std::chrono::steady_clock::now();
             const auto b = bd::makeWaveView(*r2.take, r2.pm, s2);
-            tHit = std::min(tHit, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            tHit = std::min(tHit, bd::test::msSince(t0));
             REQUIRE(a->played == b->played);
         }
         std::printf("dirt %.1f, take %.0f ms, played %.0f ms: renderPlayed %.2f ms, copyTake %.2f ms, stemSignals %.2f ms, "
@@ -607,15 +604,15 @@ TEST_CASE("wave_view_cost_of_played_and_stems", "[wave_view]") {
         const Rendered r3 = renderRoot(s3);
         auto t0 = std::chrono::steady_clock::now();
         const auto a = bd::makeWaveView(*r3.take, r3.pm, s3);
-        tMiss = std::min(tMiss, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        tMiss = std::min(tMiss, bd::test::msSince(t0));
         endMs = a->playedEndMs;
         CHECK(a->stemsPending);   // dirt and longer than kStemsInlineMs: the stems come later (withStems)
         t0 = std::chrono::steady_clock::now();
         (void)bd::renderPlayed(*r3.take, a->playedOpts);
-        tPlayed = std::min(tPlayed, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        tPlayed = std::min(tPlayed, bd::test::msSince(t0));
         t0 = std::chrono::steady_clock::now();
         (void)bd::stemSignals(r3.pm, s3);
-        tStems = std::min(tStems, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        tStems = std::min(tStems, bd::test::msSince(t0));
     }
     std::printf("3000 ms take (dirt, stereo), played %.0f ms: makeWaveView miss %.2f ms (stems pending), renderPlayed %.2f ms, "
                 "stemSignals %.2f ms (withStems, on request)\n",

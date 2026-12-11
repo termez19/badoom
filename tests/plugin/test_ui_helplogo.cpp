@@ -468,10 +468,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_helplogo_logo_in_the_editor_takes_the_d
 
     const auto event = [&] (juce::Point<float> pos, juce::Point<float> down, bool dragged)
     {
-        const auto t = juce::Time::getCurrentTime();
-        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos,
-                                 juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &logo,
-                                 &logo, t, down, t, 1, dragged);
+        return bd::test::ui_harness::mouseEvent (logo, pos, down, dragged);
     };
     const juce::Point<float> down (60.0f, 17.0f);
     logo.mouseDown (event (down, down, false));

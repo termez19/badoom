@@ -38,6 +38,19 @@ inline constexpr GlowRecipe kIconLiveRecipe { { { { 8.0f, 2.2f, 0.55f, 0.0f }, {
 // The wave on the stage (S:701-703); coreK is a constant 0.1 on the page (S:619).
 inline constexpr GlowRecipe kWaveRecipe { { { { 28.0f, 6.0f, 0.18f, 0.0f }, { 12.0f, 2.6f, 0.55f, 0.0f }, { 4.0f, 1.4f, 1.0f, 0.1f } } }, 3 };
 
+// Named recipes shared by several parts (one definition each; the values are the page's).
+namespace recipe
+{
+    // The curve of a big panel picture at rest (S:1645): halo .25, glow .6, core mixWhite .35. Replaces kRest of
+    // PanelFilter.cpp and LayerSample.cpp.
+    inline constexpr GlowRecipe panelRest { { { { 18.0f, 4.0f, 0.25f, 0.0f }, { 8.0f, 2.2f, 0.6f, 0.0f }, { 3.0f, 1.3f, 1.0f, 0.35f } } }, 3 };
+    // The same under a hand: no halo. Replaces kLive of PanelFilter.cpp and LayerSample.cpp.
+    inline constexpr GlowRecipe panelLive { { { { 8.0f, 2.2f, 0.6f, 0.0f }, { 3.0f, 1.3f, 1.0f, 0.35f }, { 0.0f, 0.0f, 0.0f, 0.0f } } }, 2 };
+    // The glyph strokes of a cell or a mode button (S:188: drop-shadow 0 0 3px C and 0 0 8px C at 70 %). Replaces
+    // kModeGlow of ModeRow.cpp and kCellGlow of PanelDirt.cpp.
+    inline constexpr GlowRecipe cell { { { { 8.0f, 1.3f, 0.7f, 0.0f }, { 3.0f, 1.3f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 0.0f } } }, 2 };
+}
+
 // Bytes held by the pixel caches of the UI (message thread). Every cache of the UI keeps a CacheBytesToken per image.
 std::size_t cacheBytes() noexcept;
 
@@ -112,6 +125,32 @@ private:
     int bakeCount = 0;
     std::vector<Entry> entries;
 };
+
+// One baked glow image of a curve that changes (the panel's picture): re-baked only when the key, the colour, the
+// recipe or the physical scale changes, claimed in cacheBytes(), freed with the owner. Used by every panel with a live curve (PanelFilter, PanelWide, PanelLayer, LayerSample, LayerNoise).
+// Lived in PanelFilter.h before; moved here so the panels do not include the filter panel for it.
+class GlowSlot
+{
+public:
+    // key = what the caller changes with the shape (the values), recipeId = which recipe is passed (rest or live).
+    void draw (juce::Graphics& g, const juce::Path& path, juce::Colour c, const GlowRecipe& r, std::uint64_t key, int recipeId);
+    std::size_t bytes() const noexcept { return token_.bytes(); }
+    int bakes() const noexcept { return bakes_; }
+
+private:
+    GlowImage img_;
+    std::uint64_t key_ = 0;
+    std::uint32_t argb_ = 0;
+    int scaleMilli_ = 0, recipeId_ = -1, bakes_ = 0;
+    bool valid_ = false;
+    CacheBytesToken token_;
+};
+
+// The neon curve of an icon (S:1670-1673), the wrapper of GlowCache::draw that every panel copied: off = a plain grey
+// 1 px line (S:1670), else the icon recipe from the cache, without the halo while a hand drags (live). alpha = the
+// `amount` of the icon. Replaces drawNeonCurve (PanelDirt.cpp, same body) and the like in PanelClip.cpp / PanelWave.cpp.
+void drawNeon (juce::Graphics& g, GlowCache& cache, const juce::Path& path, juce::Colour c, bool live, bool off, float alpha,
+               std::uint64_t key);
 
 // Exposed for tests: the box sizes of the 3-pass approximation of a Gaussian of `sigma` pixels, and the blur itself
 // on a w x h one byte mask (zero outside), in place.

@@ -12,18 +12,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "support/timing.h"
 #include "core/sound.h"
 #include "plugin/PluginProcessor.h"
 
 using namespace bd::test::plugin_support;
+using bd::test::msSince;
 
 namespace
 {
-
-double msSince (std::chrono::steady_clock::time_point t0)
-{
-    return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
-}
 
 // One full render of the root for spec on this thread (a fresh renderer: no cache), best of two.
 double renderMs (const bd::SoundSpec& spec)

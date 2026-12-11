@@ -7,20 +7,20 @@
 #include <cstdint>
 
 #include "core/jsmath.h"
+#include "core/jsval.h"
 
 namespace bd::master {
 
 namespace {
-// master.js:21 clamp (NaN passes through)
-double clampJs (double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
-// master.js:22 num
-double num (double v, double d) { return std::isfinite (v) ? v : d; }
+// master.js:21 clamp (NaN passes through), master.js:22 num
+using jsval::clamp;
+using jsval::num;
 } // namespace
 
 // master.js:24
 double smooth (double x)
 {
-    x = clampJs (x, 0, 1);
+    x = clamp (x, 0, 1);
     return x * x * (3 - 2 * x);
 }
 
@@ -45,7 +45,7 @@ double kaiser (double r, double beta)
 // master.js:67-72
 Coeffs biquad (BqType type, double f, double q)
 {
-    const double w0 = (kTwoPi * clampJs (f, 1, kSR * 0.49)) / kSR, cw = jsm::cos (w0), sw = jsm::sin (w0), alpha = sw / (2 * q);
+    const double w0 = (kTwoPi * clamp (f, 1, kSR * 0.49)) / kSR, cw = jsm::cos (w0), sw = jsm::sin (w0), alpha = sw / (2 * q);
     double b0, b1, b2;
     const double a0 = 1 + alpha, a1 = -2 * cw, a2 = 1 - alpha;
     if (type == BqType::lp) { b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = b0; }
@@ -56,14 +56,7 @@ Coeffs biquad (BqType type, double f, double q)
 // master.js:73-77
 void bqFwd (const Coeffs& c, double* x, std::size_t n)
 {
-    double z1 = 0, z2 = 0;
-    const double b0 = c.b0, b1 = c.b1, b2 = c.b2, a1 = c.a1, a2 = c.a2;
-    for (std::size_t i = 0; i < n; i++) {
-        const double v = x[i], y = b0 * v + z1;
-        z1 = b1 * v - a1 * y + z2;
-        z2 = b2 * v - a2 * y;
-        x[i] = y;
-    }
+    dsp::bqRun (c, x, n);   // the same transposed direct form II from zero state, op for op
 }
 
 // master.js:78-82
@@ -78,6 +71,43 @@ void bqRev (const Coeffs& c, double* x, std::size_t n)
         x[i] = y;
     }
 }
+
+namespace {
+// bqFwd (c1, x) then bqFwd (c2, x) in one pass: stage 2 at sample i needs only stage 1 at i, so the two recursions overlap.
+// Each stage does the arithmetic of bqFwd op for op.
+void bqFwd2 (const Coeffs& c1, const Coeffs& c2, double* x, std::size_t n)
+{
+    double p1 = 0, p2 = 0, q1 = 0, q2 = 0;
+    const double b0 = c1.b0, b1 = c1.b1, b2 = c1.b2, a1 = c1.a1, a2 = c1.a2;
+    const double d0 = c2.b0, d1 = c2.b1, d2 = c2.b2, e1 = c2.a1, e2 = c2.a2;
+    for (std::size_t i = 0; i < n; i++) {
+        const double v = x[i], y = b0 * v + p1;
+        p1 = b1 * v - a1 * y + p2;
+        p2 = b2 * v - a2 * y;
+        const double w = d0 * y + q1;
+        q1 = d1 * y - e1 * w + q2;
+        q2 = d2 * y - e2 * w;
+        x[i] = w;
+    }
+}
+
+// bqRev (c1, x) then bqRev (c2, x) in one pass, the same way.
+void bqRev2 (const Coeffs& c1, const Coeffs& c2, double* x, std::size_t n)
+{
+    double p1 = 0, p2 = 0, q1 = 0, q2 = 0;
+    const double b0 = c1.b0, b1 = c1.b1, b2 = c1.b2, a1 = c1.a1, a2 = c1.a2;
+    const double d0 = c2.b0, d1 = c2.b1, d2 = c2.b2, e1 = c2.a1, e2 = c2.a2;
+    for (std::size_t i = n; i-- > 0;) {
+        const double v = x[i], y = b0 * v + p1;
+        p1 = b1 * v - a1 * y + p2;
+        p2 = b2 * v - a2 * y;
+        const double w = d0 * y + q1;
+        q1 = d1 * y - e1 * w + q2;
+        q2 = d2 * y - e2 * w;
+        x[i] = w;
+    }
+}
+} // namespace
 
 // master.js:174-179
 std::vector<double> halfband (int N, double beta)
@@ -183,7 +213,7 @@ const std::vector<double>& hilbert (double xover)
 // master.js:92-97
 Cut cutoff (double amount)
 {
-    const double a = clampJs (num (amount, 0), -1, 1);
+    const double a = clamp (num (amount, 0), -1, 1);
     if (a < 0) return { kCutLp, 20000 * jsm::pow (80.0 / 20000.0, -a) };
     if (a > 0) return { kCutHp, 20 * jsm::pow (2000.0 / 20.0, a) };
     return { kCutOff, 0 };
@@ -196,7 +226,7 @@ std::vector<double> filterRun (const std::vector<double>& x, const MasterSetting
     if (c.type == kCutOff) return x; // master.js:108 Float64Array.from(x)
 
     // master.js:98 resK, master.js:100-103 filterCoefs
-    const double k = jsm::pow (1 - clampJs (f.res, 0, 0.9), -0.6);
+    const double k = jsm::pow (1 - clamp (f.res, 0, 0.9), -0.6);
     const BqType type = c.type == kCutLp ? BqType::lp : BqType::hp;
     Coeffs list[2];
     std::size_t nList;
@@ -223,7 +253,8 @@ std::vector<double> filterRun (const std::vector<double>& x, const MasterSetting
     } else {
         y = x; // master.js:114
     }
-    for (std::size_t j = 0; j < nList; j++) bqFwd (list[j], y); // master.js:115
+    if (nList == 2) bqFwd2 (list[0], list[1], y.data(), n); // master.js:115, the two stages in one pass
+    else bqFwd (list[0], y);
     if (keep)
         for (std::size_t i = 0; i < n; i++) y[i] += low[i]; // master.js:116
     if (t < 1)
@@ -249,10 +280,8 @@ std::vector<double> wideSide (const std::vector<double>& x, double amount, doubl
     for (std::size_t i = 0; i < F; i++) hp[i] *= 0.5 - 0.5 * jsm::cos ((kPi * static_cast<double> (i)) / Fd); // master.js:152
 
     // master.js:153 order: forward c1, forward c2, reverse c1, reverse c2
-    bqFwd (c1, hp);
-    bqFwd (c2, hp);
-    bqRev (c1, hp);
-    bqRev (c2, hp);
+    bqFwd2 (c1, c2, hp.data(), n);
+    bqRev2 (c1, c2, hp.data(), n);
 
     // master.js:154-160 Hilbert, direct convolution, no allocation inside the loop
     const std::vector<double>& hv = hilbert (xover);

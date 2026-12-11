@@ -15,7 +15,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
+#include "support/timing.h"
 #include "core/preset.h"
 #include "core/sound.h"
 #include "core/wave_view.h"
@@ -33,6 +35,8 @@ using bd::plugin::ui::Animator;
 using bd::plugin::ui::UiContext;
 using bd::plugin::ui::StageView;
 using bd::plugin::ui::WaveLayer;
+using bd::test::ui_harness::MotionGuard;
+using bd::test::ui_harness::UiEnv;
 
 namespace
 {
@@ -74,12 +78,6 @@ namespace
 
     // The end of what the stage draws of a view: the played picture (C6).
     double picEnd (const bd::WaveView& v) { return v.playedEndMs > 0.0 ? v.playedEndMs : v.lenMs; }
-
-    struct MotionGuard
-    {
-        explicit MotionGuard (bool reduced) { bd::plugin::ui::setMotionReducedForTest (reduced); }
-        ~MotionGuard() { bd::plugin::ui::setMotionReducedForTest (std::nullopt); }
-    };
 
     // An envelope of C2 (attack 5 ms, a dot at 200 ms, the sustain dot at 400 ms and 0.4, release 150 ms) on the factory 808.
     bd::SoundSpec envSpec()
@@ -166,19 +164,14 @@ namespace
             prepare();
             const auto t0 = std::chrono::steady_clock::now();
             work();
-            const auto t1 = std::chrono::steady_clock::now();
-            best = std::min (best, std::chrono::duration<double, std::milli> (t1 - t0).count());
+            best = std::min (best, bd::test::msSince (t0));
         }
         return best;
     }
 
     // Everything a test needs around a WaveLayer.
-    struct Rig
+    struct Rig : UiEnv
     {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        UiContext ctx { *proc, anim, {}, {} };
         WaveLayer layer { ctx };
 
         Rig() { layer.setSize (kStageW, kStageH); }

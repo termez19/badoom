@@ -9,6 +9,7 @@
 #include "core/master/master_settings.h"
 #include "core/sample.h"
 #include "core/voice/glide_sync.h"
+#include "plugin/PresetStore.h"
 #include "plugin/SpecParams.h"
 #include "plugin/StateCodec.h"
 #include "plugin/ui/Editor.h"
@@ -20,7 +21,7 @@ namespace
 {
     int indexOf (const std::atomic<float>* p, int count)
     {
-        return std::clamp (static_cast<int> (std::lround (p->load (std::memory_order_relaxed))), 0, count - 1);
+        return choiceIndex (static_cast<double> (p->load (std::memory_order_relaxed)), count);
     }
 
     // The value a take is rendered from: the plain value snapped to its step, so a 1-ulp drift never changes a take.
@@ -38,10 +39,23 @@ Processor::Processor()
                                       [this] (std::shared_ptr<const bd::WaveView> v) { publishView (std::move (v)); }))
 {
     publishRelease (curves_.release.c, curves_.release.pts);   // no other thread yet
-    const auto raw = [this] (const char* id) {
-        auto* p = apvts.getRawParameterValue (id);
+    for (std::size_t i = 0; i < kParamCount; ++i)
+    {
+        const auto& d = paramDefs()[i];
+        auto* p = apvts.getRawParameterValue (d.id);
         jassert (p != nullptr);
-        return p;
+        rawByIndex_[i] = p;
+        if (d.rerender)
+            apvts.addParameterListener (d.id, this);
+        apvts.addParameterListener (d.id, &wakeListener_);   // every parameter wakes the timer, none sets dirty_
+    }
+
+    // The atomics the audio thread reads on its own: the same pointers as rawByIndex_, taken by id.
+    const auto raw = [this] (const char* id)
+    {
+        const auto i = paramIndex (id);
+        jassert (i.has_value());
+        return rawByIndex_[i.value_or (0)];
     };
     ptrs_.glideMode = raw ("glideMode");
     ptrs_.glideMs = raw ("glideMs");
@@ -51,15 +65,6 @@ Processor::Processor()
     ptrs_.glideNote = raw ("glideNote");
     ptrs_.outCeiling = raw ("outCeiling");
     ptrs_.envReleaseMs = raw ("envReleaseMs");
-
-    for (std::size_t i = 0; i < kParamCount; ++i)
-    {
-        const auto& d = paramDefs()[i];
-        rawByIndex_[i] = raw (d.id);
-        if (d.rerender)
-            apvts.addParameterListener (d.id, this);
-        apvts.addParameterListener (d.id, &wakeListener_);   // every parameter wakes the timer, none sets dirty_
-    }
 
     voice_.setSource (&store_);
     previewVoice_.setSource (&previewTakes_);
@@ -840,6 +845,15 @@ void Processor::applySnapshotImpl (const state::Snapshot& snapshot, bool userEdi
     requestWake();
 }
 
+void Processor::loadStartSound()
+{
+    const auto& f = factoryPresets();
+    if (f.empty())
+        return;
+    applySnapshotImpl (toSnapshot (f.front(), captureSnapshot()), false);
+    renderRootOnPrepare_.store (true);
+}
+
 void Processor::getStateInformation (juce::MemoryBlock& destData)
 {
     const std::string bytes = state::encode (captureSnapshot());
@@ -863,5 +877,7 @@ void Processor::setStateInformation (const void* data, int sizeInBytes)
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new bd::plugin::Processor();
+    auto* p = new bd::plugin::Processor();
+    p->loadStartSound();
+    return p;
 }

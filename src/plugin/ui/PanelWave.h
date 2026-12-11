@@ -100,6 +100,8 @@ private:
 
     void paintPicture (juce::Graphics&, PicCanvas&);
     std::vector<PicHandle> makeHandles();
+    PicHandle crestHandle (bool top);
+    PicHandle subHandle (bool top);
     void onParam();
     bool glyphHot (juce::Point<float>) const noexcept;
 

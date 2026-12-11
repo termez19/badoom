@@ -8,7 +8,7 @@
 // the fine values of the character, the first move of a handle puts the five values of the character into the parameters
 // and turns the switch on. One gesture = one UiContext edit. Message thread only.
 //
-// This header also holds three small helpers the GLIDE panel shares: ChoiceGrid, ParamGesture and drawNeonCurve.
+// This header also holds a small helper the GLIDE panel shares: ChoiceGrid.
 #pragma once
 
 #include <array>
@@ -20,6 +20,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "core/dirt_params.h"
+#include "plugin/ui/Gesture.h"
 #include "plugin/ui/Glow.h"
 #include "plugin/ui/Panel.h"
 #include "plugin/ui/PicCanvas.h"
@@ -29,24 +30,6 @@ namespace bd::plugin::ui
 {
 
 // ---- helpers shared with PanelGlide ------------------------------------------------------------------------------------
-
-// The host side of one UI gesture over several parameters: touch() opens the host gesture of a parameter the first time and
-// remembers its value at the start; finish() puts the start values back when cancelled and closes every gesture.
-class ParamGesture
-{
-public:
-    void touch (ParamBinding&);
-    void finish (bool cancel);
-    bool active() const noexcept { return ! items_.empty(); }
-
-private:
-    struct Item
-    {
-        ParamBinding* b;
-        double start;
-    };
-    std::vector<Item> items_;
-};
 
 // A grid of glyph choices (S:128-131 #gmodes: 3 columns; S:76 #dchars: 2 columns with a gap of 12): every cell is a button
 // 30 px high, the glyph on the left (glyphW x glyphH, stroke 1.3) and the name (11 px, letter-spacing .06em) after
@@ -109,13 +92,6 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChoiceGrid)
 };
-
-// The live curve of a picture (S:1670-1673 P.curve): halo + glow + core from the glow cache, only glow + core while a hand
-// drags (live); off = a plain grey 1 px line. `alpha` scales the whole glow, `key` = what the caller changes with the shape.
-void drawNeonCurve (juce::Graphics&, GlowCache&, const juce::Path&, juce::Colour, bool live, bool off, float alpha, std::uint64_t key);
-
-// Words wrapped to `width` px by the font (a word longer than a line is cut); for the blurbs of 10 px / 14 px lines.
-std::vector<juce::String> wrapWords (const juce::String& text, const juce::Font&, float width);
 
 // ---- the panel --------------------------------------------------------------------------------------------------------
 
@@ -236,7 +212,7 @@ private:
     ParamBinding amount_, char_, fine_, tone_, bite_, bias_, breakup_, sub_;
     ChoiceGrid grid_;
     PicCanvas picA_, picB_;
-    ParamGesture gesture_;
+    ParamTouch gesture_;
     GlowCache glowA_ { 8 }, glowB_ { 8 };
     std::unique_ptr<Hover> watch_;
     double lastAmount_ = 0.6;                          // what the amount goes back to after "off"

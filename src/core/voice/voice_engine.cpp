@@ -11,7 +11,8 @@ namespace bd {
 
 namespace {
 
-constexpr double kBufSr = 48000.0;          // takes are 48 kHz
+constexpr double kBufSr = kEngineSr;        // takes are 48 kHz
+using jsm::kPi;
 constexpr double kKillSec = 0.005;          // synth-dirt.html:686
 constexpr double kReviveSec = 0.015;        // synth-dirt.html:674 (RV)
 constexpr double kReleaseGuardSec = 0.0005; // synth-dirt.html:662
@@ -34,8 +35,6 @@ inline double duckGain (double n, double f, double c) noexcept
         return 0.0;
     return g < 1.0 ? g : 1.0;
 }
-
-constexpr double kPi = 3.14159265358979323846;
 
 // The classic release gain: 1 at u = 0, down to 0 at u = 1 (through the extra points p[0..n), if any), 0 after (the end of the fade is exact silence). The last fn
 // (a part of the release, 0..1] is also multiplied by a half cosine down to 0, so the end has no corner; pure (the
@@ -588,12 +587,11 @@ double VoiceEngine::revGain (const Voice& v, double t) const noexcept
     const double u = dur > 0.0 ? (t - v.revT0) / dur : 1.0;
     if (u >= 1.0)
         return 1.0;
-    const double pi = 3.14159265358979323846;
     const double x = std::max (u, 0.0) * (kReviveCurve - 1);
     const int i = static_cast<int> (x);
     const double f = x - i;
-    const double c0 = v.revG0 + (1.0 - v.revG0) * (0.5 - 0.5 * jsm::cos (pi * i / (kReviveCurve - 1)));
-    const double c1 = v.revG0 + (1.0 - v.revG0) * (0.5 - 0.5 * jsm::cos (pi * (i + 1) / (kReviveCurve - 1)));
+    const double c0 = v.revG0 + (1.0 - v.revG0) * (0.5 - 0.5 * jsm::cos (kPi * i / (kReviveCurve - 1)));
+    const double c1 = v.revG0 + (1.0 - v.revG0) * (0.5 - 0.5 * jsm::cos (kPi * (i + 1) / (kReviveCurve - 1)));
     return c0 + f * (c1 - c0);
 }
 

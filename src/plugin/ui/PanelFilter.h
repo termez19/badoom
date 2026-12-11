@@ -22,25 +22,6 @@
 namespace bd::plugin::ui
 {
 
-// One baked glow image of a curve that changes (the panel's picture): re-baked only when the key, the colour, the
-// recipe or the physical scale changes, claimed in cacheBytes(), freed with the owner. Used by PanelFilter and PanelWide.
-class GlowSlot
-{
-public:
-    // key = what the caller changes with the shape (the values), recipeId = which recipe is passed (rest or live).
-    void draw (juce::Graphics& g, const juce::Path& path, juce::Colour c, const GlowRecipe& r, std::uint64_t key, int recipeId);
-    std::size_t bytes() const noexcept { return token_.bytes(); }
-    int bakes() const noexcept { return bakes_; }
-
-private:
-    GlowImage img_;
-    std::uint64_t key_ = 0;
-    std::uint32_t argb_ = 0;
-    int scaleMilli_ = 0, recipeId_ = -1, bakes_ = 0;
-    bool valid_ = false;
-    CacheBytesToken token_;
-};
-
 class PanelFilter : public Panel
 {
 public:

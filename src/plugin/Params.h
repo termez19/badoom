@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -39,8 +40,14 @@ inline constexpr std::size_t kParamCount = 73;
 // hitSource, hitLevel, ampRelMode, ampRelMs and length are legacy: registered (old projects and automation keep their ids),
 // read only by the old specFromValues, not by specFromValues4.
 const std::array<ParamDef, kParamCount>& paramDefs();
+// The position of the id in paramDefs() (the order of the host list, rawByIndex_ and the value arrays); nullopt for an unknown id.
+// A hash table built on the first call, so it is cheap on the audio thread and in the spec readers.
+std::optional<std::size_t> paramIndex (std::string_view id);
 // nullptr for an unknown id.
 const ParamDef* findParam (std::string_view id);
+
+// The stored index of a choice: the plain value rounded, clamped to 0..count-1.
+int choiceIndex (double plain, int count);
 
 // x = step * round (plain / step), after clamping to min..max. Never -0. Choices and switches give whole indices.
 double snapToStep (const ParamDef& def, double plain);

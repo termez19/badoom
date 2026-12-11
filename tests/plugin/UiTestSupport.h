@@ -1,4 +1,5 @@
-// Helpers of the UI tests: PNG snapshots for human review (never compared by pixels, PLAN C9) and a fake clock.
+// Helpers of the UI tests: PNG snapshots for human review (never compared by pixels) and a fake clock. The helpers
+// without Catch that the review tool shares are in UiHarness.h (included here); this file adds the ones with REQUIRE.
 // Snapshots go to build/ui-snapshots (the parent of BADOOM_GOLDEN_DIR + /ui-snapshots).
 #pragma once
 
@@ -8,6 +9,10 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "UiHarness.h"
 
 namespace bd::test::ui_support
 {
@@ -40,27 +45,11 @@ inline juce::File renderToPng (juce::Component& c, int w, int h, float scale, co
 {
     const auto img = renderImage (c, w, h, scale);
     auto file = snapshotDir().getChildFile (juce::String (name) + ".png");
-    file.deleteFile();
-    juce::FileOutputStream out (file);
-    juce::PNGImageFormat png;
-    if (! out.openedOk() || ! png.writeImageToStream (img, out))
-        file.deleteFile();
+    bd::test::ui_harness::writePng (img, file);
     return file;
 }
 
-// Deletes an editor the way a host wrapper does: the processor is told first (editorBeingDeleted), so
-// getActiveEditor() is null afterwards and the next createEditorAndMakeActive() makes a new one.
-struct CloseEditor
-{
-    void operator() (juce::AudioProcessorEditor* e) const
-    {
-        if (e == nullptr)
-            return;
-        if (auto* p = e->getAudioProcessor())
-            p->editorBeingDeleted (e);
-        delete e;
-    }
-};
+using bd::test::ui_harness::CloseEditor;
 
 // Opens the processor's editor as type E (REQUIRE-free: null if the editor is not an E).
 template <typename E>
@@ -72,6 +61,33 @@ std::unique_ptr<E, CloseEditor> openEditorAs (juce::AudioProcessor& p)
         CloseEditor {} (raw);
     return std::unique_ptr<E, CloseEditor> (e);
 }
+
+// openEditorAs<E> that must succeed (REQUIRE): the test stops there if the editor is not an E.
+template <typename E>
+std::unique_ptr<E, CloseEditor> openEditorChecked (juce::AudioProcessor& p)
+{
+    auto ed = openEditorAs<E> (p);
+    REQUIRE (ed != nullptr);
+    return ed;
+}
+
+// A fresh folder in temp (`prefix` + a random name) for the preset store tests, removed with the object.
+struct PresetTempDir
+{
+    explicit PresetTempDir (const juce::String& prefix)
+    {
+        root = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                   .getChildFile (prefix + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
+        REQUIRE (root.createDirectory().wasOk());
+    }
+    ~PresetTempDir() { root.deleteRecursively(); }
+    PresetTempDir (const PresetTempDir&) = delete;
+    PresetTempDir& operator= (const PresetTempDir&) = delete;
+
+    juce::File presets() const { return root.getChildFile ("presets"); }
+
+    juce::File root;
+};
 
 // A manual clock in ms for animation tests: hand fn() to a component's clock hook and move time with advance().
 struct FakeClock

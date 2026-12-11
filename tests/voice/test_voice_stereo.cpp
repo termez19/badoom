@@ -13,6 +13,7 @@
 #include <memory>
 #include <vector>
 
+#include "support/timing.h"
 #include "voice/voice_test_support.h"
 
 using namespace bd;
@@ -341,8 +342,7 @@ double timeBank (double sr, Right right, bool stereoOut, bool timeRelease = fals
                 sink += l[0];
             }
         }
-        const auto t1 = std::chrono::steady_clock::now();
-        best = std::min (best, std::chrono::duration<double, std::milli> (t1 - t0).count());
+        best = std::min (best, bd::test::msSince (t0));
     }
     if (sink == 12345.678f)
         std::printf ("sink\n");

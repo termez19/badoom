@@ -32,36 +32,19 @@ using bd::plugin::ui::Setting;
 namespace
 {
     // A fresh preset folder per test (nothing of the user's folder is read or written).
-    struct PresetDir
-    {
-        juce::File root = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                              .getChildFile ("zz_ui_wire1_" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
-        PresetDir() { Editor::setPresetDirectoryForTest (root.getChildFile ("presets")); }
-        ~PresetDir()
-        {
-            Editor::setPresetDirectoryForTest ({});
-            root.deleteRecursively();
-        }
-    };
-
     struct Fixture : PluginTestFixture
     {
-        PresetDir dir;
+        bd::test::ui_harness::PresetDir dir { "zz_ui_wire1_" };
     };
 
     std::unique_ptr<Editor, CloseEditor> openEditor (bd::plugin::Processor& p)
     {
-        auto ed = openEditorAs<Editor> (p);
-        REQUIRE (ed != nullptr);
-        return ed;
+        return openEditorChecked<Editor> (p);
     }
 
     juce::MouseEvent mouse (juce::Component& c, juce::Point<float> pos, int clicks = 1, bool dragged = false)
     {
-        const auto t = juce::Time::getCurrentTime();
-        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos,
-                                 juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                 &c, &c, t, pos, t, clicks, dragged);
+        return bd::test::ui_harness::mouseEvent (c, pos, pos, dragged, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), clicks);
     }
 
     void tapAt (juce::Component& c, juce::Point<float> p)

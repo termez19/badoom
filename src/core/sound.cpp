@@ -30,9 +30,9 @@ void renderBodyAndSub(const KickParams& p, const RenderOpts& opts, KickRender& m
 namespace {
 
 using jsval::clamp;
+using jsm::kPi;
 
-constexpr double kPi = 3.14159265358979323846;                          // Math.PI
-constexpr double SP = 48, SR = 48000;                                   // synth-dirt.html:148
+constexpr double SP = 48, SR = kEngineSr;                               // synth-dirt.html:148
 constexpr double NOTE_Q = 2, HOLD_FLOOR = 0.25, HOLD_MAX = 2400, REL_MAX = 160, LOOP_MAX = 0.3;  // synth-dirt.html:562
 // The plugin path (K.mixed): a marked hold dot may sit up to the end of the longest sound (PLAN v3.1 C2). The noise of the
 // whole note (C8) loops at least LOOP_NOISE s, so the loop does not hum at its period (3..55 Hz with LOOP_MAX).
@@ -114,21 +114,9 @@ double peakOf(const Vec& x) {
 // synth-dirt.html:186
 double dTp(double pk) { return 0.97 * std::max(1.0, pk / 0.949); }
 
-// synth-dirt.html:262-269 (key f = log domain over Dot.v, key g = linear)
-double evalRaw(const std::vector<Dot>& pts, bool log, double t) {
-    const std::size_t n = pts.size();
-    if (t <= pts[0].t) return pts[0].v;
-    if (t >= pts[n - 1].t) return pts[n - 1].v;
-    std::size_t s = 0;
-    while (s < n - 2 && t >= pts[s + 1].t) s++;
-    const Dot& a = pts[s];
-    const Dot& b = pts[s + 1];
-    const double d = b.t - a.t, x = d > 0 ? (t - a.t) / d : 1, y = dsp::curveY(x, a.c);
-    return log ? jsm::exp(jsm::log(a.v) + (jsm::log(b.v) - jsm::log(a.v)) * y) : a.v + (b.v - a.v) * y;
-}
 // synth-dirt.html:270-271
-double fAt(const KickParams& K, double t) { return evalRaw(K.body.pitch, true, t); }
-double gAt(const KickParams& K, double t) { return evalRaw(K.body.amp, false, t); }
+double fAt(const KickParams& K, double t) { return dsp::evalRaw(K.body.pitch, true, t); }
+double gAt(const KickParams& K, double t) { return dsp::evalRaw(K.body.amp, false, t); }
 
 // The end fade of the engine / cutTo: y[n-1-i] *= 0.5 - 0.5 * cos(PI * i / fl)
 double endFade(int i, int fl) { return 0.5 - 0.5 * jsm::cos(kPi * i / fl); }
@@ -253,7 +241,7 @@ std::vector<Dot> cutAt(const std::vector<Dot>& pts, bool log, double th) {
         Dot& a = out.back();
         a.c = a.c * (th - a.t) / (pts[i].t - a.t);
     }
-    out.push_back(Dot{th, evalRaw(pts, log, th), 0});
+    out.push_back(Dot{th, dsp::evalRaw(pts, log, th), 0});
     return out;
 }
 

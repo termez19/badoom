@@ -7,6 +7,7 @@
 #include <string>
 
 #include "core/jsmath.h"
+#include "core/jsval.h"
 #include "core/kick_layers.h"
 #include "core/kick_render.h"
 
@@ -15,10 +16,10 @@ namespace bd {
 namespace {
 
 constexpr std::size_t kSp = 48;            // samples per ms
-constexpr double kSr = 48000.0;
-constexpr double kPi = 3.141592653589793;
+constexpr double kSr = kEngineSr;
+using jsm::kPi;
 
-double clamp01(double x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
+using jsval::clamp;
 
 double toDb(double lin) { return 20.0 * std::log10(std::max(lin, 1e-6)); }
 
@@ -103,7 +104,7 @@ std::vector<float> flatMs(const std::vector<float>& x, const std::vector<float>&
             c2 += d[i] <= tb;
         }
         const double cnt = static_cast<double>(i1 - i0);
-        const double pT = clamp01((2 * c1 / cnt - 0.5) / 0.4), pB = clamp01((2 * c2 / cnt - 0.5) / 0.4);
+        const double pT = clamp((2 * c1 / cnt - 0.5) / 0.4, 0, 1), pB = clamp((2 * c2 / cnt - 0.5) / 0.4, 0, 1);
         out[m] = static_cast<float>(std::max(pT, pB));
         if (up) (*up)[m] = static_cast<float>((pT + 0.05) / (pT + pB + 0.1));
     }
@@ -501,7 +502,7 @@ std::shared_ptr<const WaveView> makeWaveView(const NoteTake& take, const PreMast
         v->biteMs.resize(ms);
         for (std::size_t m = 0; m < ms; m++) {
             const double h = v->heatMs[m];
-            v->biteMs[m] = static_cast<float>(clamp01(std::max(0.7 * flat[m], 0.55 * h * h)));
+            v->biteMs[m] = static_cast<float>(clamp(std::max(0.7 * flat[m], 0.55 * h * h), 0, 1));
         }
     }
     spectrum(L, v->specDb);

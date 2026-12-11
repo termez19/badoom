@@ -31,7 +31,6 @@ public:
     static constexpr int kHeader = 22, kLaneH = 82, kLanes = 5;
     static constexpr int kGlyphW = 46;                    // x < kGlyphW is the glyph zone of a lane
     static constexpr int kWaveX = 50, kWaveW = 314;       // the wave of a lane (columns = px)
-    static constexpr int tapPx = 4;
     static constexpr float kShiftK = 0.2f;
 
     // The lanes, as WaveView::Lane: body, tick, sample, noise, sub.
@@ -113,6 +112,7 @@ private:
     void invalidateLane (int lane);
     juce::Rectangle<int> plateRect (int lane, float y) const;
     juce::String plateText (int lane, bool dragging) const;
+    void paintLaneHead (juce::Graphics&, int lane);
     void paintLane (juce::Graphics&, int lane);
     void paintPlate (juce::Graphics&);
     void applyLevel (int lane, double db);     // inside a gesture: db, and on when it rises above -60

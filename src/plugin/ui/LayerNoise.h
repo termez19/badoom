@@ -18,6 +18,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "core/wave_view.h"
+#include "plugin/ui/Gesture.h"
 #include "plugin/ui/ModeRow.h"
 #include "plugin/ui/PanelFilter.h"
 #include "plugin/ui/PicCanvas.h"
@@ -127,18 +128,7 @@ public:
 private:
     // The parameters a drag has in its hands: opened on the first move, the start value kept for Esc.
     enum { hF, hE, hQ, hA, hH, hD, hS, hCount };
-    struct Hold
-    {
-        ParamBinding* b = nullptr;
-        double start = 0.0;
-        bool open = false;
-    };
-
     void onParam();
-    void put (ParamBinding&, double v);              // one complete gesture of one parameter
-    void grab (int which);                           // remember the start value
-    void drive (int which, double v);                // open on the first call, then set
-    void finishDrag (bool cancel);                   // close what is open; cancel puts the start values back
     void pickWord (int i);
     void pickMode (int i);
     std::vector<PicHandle> specHandles();
@@ -156,7 +146,7 @@ private:
     GlowSlot glow_;
     std::shared_ptr<const bd::WaveView> view_;
 
-    Hold held_[hCount];
+    DragHold held_[hCount];
     double tx_ = 0, ty_ = 0;                          // the handle in hand, in picture px
     double a0_ = 0, h0_ = 0, d0_ = 0;                 // attack / hold / decay at the press
     bool together_ = false;                           // the end follows the node (the sweep was flat at the press)

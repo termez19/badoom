@@ -4,7 +4,11 @@
 #include <cmath>
 
 #include "plugin/PluginProcessor.h"
+#include "plugin/ui/DrawUtil.h"
+#include "plugin/ui/Gesture.h"
+#include "plugin/ui/Glow.h"
 #include "plugin/ui/Panel.h"
+#include "plugin/ui/SpecFrame.h"
 #include "plugin/ui/Theme.h"
 #include "plugin/ui/UiNum.h"
 
@@ -33,40 +37,23 @@ namespace
     constexpr const char* kLowOff = "low cut off";
     constexpr const char* kHighOff = "high cut off";
 
-    juce::Path svg (const char* d) { return juce::Drawable::parseSVGPath (d); }
+    // the spectrum frame as the shared axes (x from 0, the picture width kWidth)
+    constexpr spec::Axes kAxes { 0.0, kSpecT, static_cast<double> (LayerSample::kWidth), kSpecB, kTopDb, kBotDb };
 
+    // the label box of this tab: 80 x 12, the box top 6 px above the middle
+    constexpr draw::LabelBox kBox { 80.0f, 12.0f, 6.0f };
 
     juce::Colour sampleColour() { return colourOf (Setting::layer); }
     juce::Colour cutColour() { return colourOf (Setting::filter); }
 
-    void label (juce::Graphics& g, const juce::String& s, float x, float yMid, juce::Justification j)
-    {
-        constexpr float w = 80.0f;
-        const float left = j == juce::Justification::right ? x - w : j == juce::Justification::centred ? x - w * 0.5f : x;
-        g.drawText (s, juce::Rectangle<float> (left, yMid - 6.0f, w, 12.0f),
-                    j == juce::Justification::right ? juce::Justification::centredRight
-                    : j == juce::Justification::centred ? juce::Justification::centred
-                                                        : juce::Justification::centredLeft,
-                    false);
-    }
-
-    void vline (juce::Graphics& g, int x, float y0, float y1) { g.fillRect (static_cast<float> (x), y0, 1.0f, y1 - y0); }
-    void hline (juce::Graphics& g, float x0, float x1, int y) { g.fillRect (x0, static_cast<float> (y), x1 - x0, 1.0f); }
-
-    // The key of a baked glow: what the picture depends on.
+    // The key of a baked glow: what the picture depends on. Each value is quantised to 1/1000 here, then hashed.
     std::uint64_t mixKey (std::initializer_list<double> v)
     {
-        std::uint64_t h = 1469598103934665603ull;
+        std::uint64_t h = num::kKeySeed;
         for (double d : v)
-        {
-            const auto q = static_cast<std::uint64_t> (static_cast<std::int64_t> (std::llround (d * 1000.0)));
-            h = (h ^ q) * 1099511628211ull;
-        }
+            h = num::cacheKeyStep (h, static_cast<std::uint64_t> (static_cast<std::int64_t> (std::llround (d * 1000.0))));
         return h;
     }
-
-    constexpr GlowRecipe kRest { { { { 18.0f, 4.0f, 0.25f, 0.0f }, { 8.0f, 2.2f, 0.6f, 0.0f }, { 3.0f, 1.3f, 1.0f, 0.35f } } }, 3 };
-    constexpr GlowRecipe kLive { { { { 8.0f, 2.2f, 0.6f, 0.0f }, { 3.0f, 1.3f, 1.0f, 0.35f }, { 0.0f, 0.0f, 0.0f, 0.0f } } }, 2 };
 }
 
 // ---- the parts ------------------------------------------------------------------------------------------------------
@@ -121,9 +108,9 @@ struct LayerSample::Cache
 
 double LayerSample::xOfMs (double ms) { return ms / kAxisMs * kWidth; }
 double LayerSample::msOfX (double x) { return x / kWidth * kAxisMs; }
-double LayerSample::xOfHz (double hz) { return std::log (hz / 20.0) / std::log (1000.0) * kWidth; }
+double LayerSample::xOfHz (double hz) { return kAxes.xOfHz (hz); }
 double LayerSample::hzOfX (double x) { return 20.0 * std::pow (1000.0, clampD (x / kWidth, 0.0, 1.0)); }
-double LayerSample::yOfDb (double db) { return kSpecT + (kTopDb - db) / (kTopDb - kBotDb) * (kSpecB - kSpecT); }
+double LayerSample::yOfDb (double db) { return kAxes.yOfDb (db); }
 
 double LayerSample::lowCutOfX (double x)
 {
@@ -174,7 +161,7 @@ std::array<float, LayerSample::kPoints> LayerSample::spectrumDb (const std::vect
     double mx = 0.0;
     for (int k = 0; k < kPoints; ++k)
     {
-        const double f = 20.0 * std::pow (1000.0, static_cast<double> (k) / (kPoints - 1));
+        const double f = spec::pointHz (k);
         const double c = 2.0 * std::cos (2.0 * juce::MathConstants<double>::pi * f / fs);
         double s1 = 0.0, s2 = 0.0;
         for (std::size_t i = 0; i < n; ++i)
@@ -242,8 +229,8 @@ LayerSample::LayerSample (UiContext& ctx)
     load_->setTitle ("load a sample");
     addAndMakeVisible (*load_);
 
-    followRow_.setOptions ({ { "fixed", svg ("M1 8H27M1 6V10M27 6V10"), kFixedBlurb },
-                             { "follows key", svg ("M1 13H6V9H11V5H16V1H27"), kFollowBlurb } },
+    followRow_.setOptions ({ { "fixed", draw::cachedSvgPath ("M1 8H27M1 6V10M27 6V10"), kFixedBlurb },
+                             { "follows key", draw::cachedSvgPath ("M1 13H6V9H11V5H16V1H27"), kFollowBlurb } },
                            kFollowDefault);
     followRow_.onSelect = [this] (int i) { setFollow (i == 1); };
     addAndMakeVisible (followRow_);
@@ -343,9 +330,7 @@ const LayerSample::Cache& LayerSample::cache()
 void LayerSample::putOne (ParamBinding& b, double value)
 {
     ctx_.begin();
-    b.begin();
-    b.set (value);
-    b.end();
+    putValue (b, value);
     ctx_.end();
 }
 
@@ -411,9 +396,7 @@ std::vector<PicHandle> LayerSample::waveHandles()
     h.key = [this] (int lr, int, bool shift) {   // PicCanvas opens the history step around a key: only the host gesture here
         if (lr == 0)
             return;
-        offsetBind_.begin();
-        offsetBind_.set (clampD (jsRound ((offsetMs() + lr * (shift ? 0.1 : 0.5)) * 10.0) / 10.0, 0.0, kMaxOffsetMs));
-        offsetBind_.end();
+        putValue (offsetBind_, clampD (jsRound ((offsetMs() + lr * (shift ? 0.1 : 0.5)) * 10.0) / 10.0, 0.0, kMaxOffsetMs));
     };
     h.hint = [this] { return "start " + juce::String (offsetMs(), 1) + " ms"; };
     return { h };
@@ -450,10 +433,8 @@ PicHandle LayerSample::cutHandle (int id)
             b.set (startValue_);
         b.end();
     };
-    h.dbl = [this, low, on, &b] {
-        b.begin();
-        b.set (low ? (on ? 20.0 : 120.0) : (on ? 20000.0 : 8000.0));
-        b.end();
+    h.dbl = [low, on, &b] {
+        putValue (b, low ? (on ? 20.0 : 120.0) : (on ? 20000.0 : 8000.0));
     };
     h.key = [this, low, on, &b] (int lr, int, bool shift) {
         if (lr == 0)
@@ -461,9 +442,7 @@ PicHandle LayerSample::cutHandle (int id)
         const double x0 = on ? xOfHz (low ? lowCutHz() : highCutHz()) : (low ? 5.0 : kWidth - 5.0);
         const double x = low ? clampD (x0 + lr * (shift ? 1.6 : 8.0), 0.0, xOfHz (kHpMax))
                              : clampD (x0 + lr * (shift ? 1.6 : 8.0), xOfHz (kLpMin), static_cast<double> (kWidth));
-        b.begin();
-        b.set (low ? lowCutOfX (x) : highCutOfX (x));
-        b.end();
+        putValue (b, low ? lowCutOfX (x) : highCutOfX (x));
     };
     h.hint = [this, low] {
         if (low)
@@ -532,13 +511,13 @@ void LayerSample::paintWave (juce::Graphics& g, PicCanvas&)
     {
         const int x = static_cast<int> (jsRound (xOfMs (t)));
         g.setColour (grey::line3);
-        vline (g, x, 6.0f, h - 12.0f);
-        g.setColour (juce::Colour (0xff444444));
-        label (g, t == 80 ? juce::String ("80 ms") : juce::String (t), t == 0 ? 0.0f : t == 80 ? w : static_cast<float> (x), h - 3.0f,
-               t == 0 ? juce::Justification::left : t == 80 ? juce::Justification::right : juce::Justification::centred);
+        draw::vline (g, x, 6.0f, h - 12.0f);
+        g.setColour (grey::axis);
+        draw::label (g, t == 80 ? juce::String ("80 ms") : juce::String (t), t == 0 ? 0.0f : t == 80 ? w : static_cast<float> (x), h - 3.0f,
+                     t == 0 ? juce::Justification::centredLeft : t == 80 ? juce::Justification::centredRight : juce::Justification::centred, kBox);
     }
     g.setColour (grey::line2);
-    hline (g, 0.0f, w, static_cast<int> (mid));
+    draw::hline (g, 0.0f, w, static_cast<int> (mid));
 
     const auto& c = cache();
     if (c.sample == nullptr)
@@ -595,44 +574,21 @@ void LayerSample::paintWave (juce::Graphics& g, PicCanvas&)
 
 void LayerSample::paintSpectrum (juce::Graphics& g, PicCanvas& canvas)
 {
-    const float w = static_cast<float> (kWidth), top = static_cast<float> (kSpecT), bot = static_cast<float> (kSpecB);
+    const float w = static_cast<float> (kWidth), bot = static_cast<float> (kSpecB);
     const bool off = ! trackOn();
 
-    for (double dec = 10.0; dec <= 10000.0; dec *= 10.0)
-        for (int m = 1; m <= 9; ++m)
-        {
-            const double f = dec * m;
-            if (f < 20.0 || f > 20000.0)
-                continue;
-            g.setColour (m == 1 ? grey::line2 : grey::line4);
-            vline (g, static_cast<int> (jsRound (xOfHz (f))), top, bot);
-        }
+    spec::drawDecadeGrid (g, kAxes);
     g.setFont (mono (9.0f));
-    g.setColour (juce::Colour (0xff555555));
-    constexpr double kLabelHz[] = { 100.0, 1000.0, 10000.0 };
-    constexpr const char* kLabelTxt[] = { "100", "1k", "10k" };
-    for (int i = 0; i < 3; ++i)
-        label (g, kLabelTxt[i], static_cast<float> (jsRound (xOfHz (kLabelHz[i]))), bot + 12.0f, juce::Justification::centred);
-    label (g, "20", 0.0f, bot + 12.0f, juce::Justification::left);
-    label (g, "20k", w, bot + 12.0f, juce::Justification::right);
-    for (int db : { 12, 0, -12, -24, -36 })
-    {
-        const int y = static_cast<int> (jsRound (yOfDb (db)));
-        g.setColour (db == 0 ? grey::dim : grey::line3);
-        hline (g, 0.0f, w, y);
-        if (db == 12 && bot - top < 100.0f)
-            continue;
-        g.setColour (juce::Colour (0xff444444));
-        label (g, juce::String (db > 0 ? "+" : "") + juce::String (db), w - 3.0f, static_cast<float> (db == 12 ? y + 7 : y - 7), juce::Justification::right);
-    }
+    spec::drawHzLabels (g, kAxes, grey::t3, kBox);
+    spec::drawDbRows (g, kAxes, { 12, 0, -12, -24, -36 }, { grey::axis, kBox, -7.0f, 7.0f, 0.0f, 100.0f });
     g.setColour (grey::line2);
-    hline (g, 0.0f, w, static_cast<int> (bot));
+    draw::hline (g, 0.0f, w, static_cast<int> (bot));
 
     const auto& c = cache();
     if (c.sample == nullptr)
     {
         g.setFont (mono (10.0f));
-        g.setColour (juce::Colour (0xff444444));
+        g.setColour (grey::axis);
         g.drawText (kSpecEmpty, juce::Rectangle<float> (0.0f, 0.0f, w, bot), juce::Justification::centred, false);
         return;
     }
@@ -642,32 +598,17 @@ void LayerSample::paintSpectrum (juce::Graphics& g, PicCanvas& canvas)
     {
         const juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (0, 0, kWidth, static_cast<int> (bot) + 1);
+        const auto& hz = spec::pointHzTable();
         auto X = [w] (int i) { return static_cast<float> (i) / 160.0f * w; };
-        auto Y = [&] (int i, bool cut) {
-            const double f = 20.0 * std::pow (1000.0, i / 160.0);
-            return std::min (bot, static_cast<float> (yOfDb (static_cast<double> (c.db[static_cast<std::size_t> (i)]) + (cut ? cutDb (hp, lp, f) : 0.0))));
+        auto dbAt = [&] (int i, bool cut) {
+            return static_cast<double> (c.db[static_cast<std::size_t> (i)]) + (cut ? cutDb (hp, lp, hz[static_cast<std::size_t> (i)]) : 0.0);
         };
-        auto area = [&] (bool cut, juce::Colour col, float alpha) {
-            juce::Path p;
-            p.startNewSubPath (0.0f, bot);
-            for (int i = 0; i < kPoints; ++i)
-                p.lineTo (X (i), Y (i, cut));
-            p.lineTo (w, bot);
-            p.closeSubPath();
-            g.setColour (col.withAlpha (alpha));
-            g.fillPath (p);
-        };
-        area (false, juce::Colours::white, 0.07f);
-        area (true, C, off ? 0.14f : 0.26f);
+        spec::fillSoundArea (g, kAxes, kPoints, [&] (int i) { return dbAt (i, false); }, juce::Colours::white, 0.07f);
+        spec::fillSoundArea (g, kAxes, kPoints, [&] (int i) { return dbAt (i, true); }, C, off ? 0.14f : 0.26f);
 
-        juce::Path curve;
-        for (int i = 0; i < kPoints; ++i)
-        {
-            if (i == 0)
-                curve.startNewSubPath (X (0), Y (0, true));
-            else
-                curve.lineTo (X (i), Y (i, true));
-        }
+        const juce::Path curve = draw::pathOf (kPoints, [&] (int i) {
+            return juce::Point<float> (X (i), std::min (bot, static_cast<float> (yOfDb (dbAt (i, true)))));
+        });
         if (off)
         {
             g.setColour (C.withAlpha (0.5f));
@@ -676,33 +617,28 @@ void LayerSample::paintSpectrum (juce::Graphics& g, PicCanvas& canvas)
         else
         {
             const bool live = canvas.live();
-            glow_.draw (g, curve, C, live ? kLive : kRest, mixKey ({ hp, lp, static_cast<double> (c.sample->hash & 0xffffffu), live ? 1.0 : 0.0 }), live ? 1 : 0);
+            glow_.draw (g, curve, C, live ? recipe::panelLive : recipe::panelRest,
+                        mixKey ({ hp, lp, static_cast<double> (c.sample->hash & 0xffffffu), live ? 1.0 : 0.0 }), live ? 1 : 0);
         }
 
         // the cut curve itself: the filter colour when a cut is on, else a quiet line at 0 dB
-        juce::Path cutPath;
-        for (int i = 0; i < kPoints; ++i)
-        {
-            const double f = 20.0 * std::pow (1000.0, i / 160.0);
-            const float y = std::min (bot + 6.0f, static_cast<float> (yOfDb (cutDb (hp, lp, f))));
-            if (i == 0)
-                cutPath.startNewSubPath (X (0), y);
-            else
-                cutPath.lineTo (X (i), y);
-        }
+        const juce::Path cutPath = draw::pathOf (kPoints, [&] (int i) {
+            const float y = std::min (bot + 6.0f, static_cast<float> (yOfDb (cutDb (hp, lp, hz[static_cast<std::size_t> (i)]))));
+            return juce::Point<float> (X (i), y);
+        });
         if (lowCutOn() || highCutOn())
             g.setColour (cutColour().withAlpha (off ? 0.4f : 0.9f));
         else
-            g.setColour (juce::Colour (0xff3a3a3a));
+            g.setColour (grey::lineHi);
         g.strokePath (cutPath, juce::PathStrokeType (1.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     // the line from a node down to the axis
     g.setColour (cutColour().withAlpha (0.3f));
     if (lowCutOn())
-        vline (g, static_cast<int> (jsRound (xOfHz (hp))), static_cast<float> (yOfDb (-3.0)), bot);
+        draw::vline (g, static_cast<int> (jsRound (xOfHz (hp))), static_cast<float> (yOfDb (-3.0)), bot);
     if (highCutOn())
-        vline (g, static_cast<int> (jsRound (xOfHz (lp))), static_cast<float> (yOfDb (-3.0)), bot);
+        draw::vline (g, static_cast<int> (jsRound (xOfHz (lp))), static_cast<float> (yOfDb (-3.0)), bot);
 
     if (off)
     {

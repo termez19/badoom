@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/ui/Animator.h"
@@ -18,12 +19,13 @@
 
 using namespace bd::test::plugin_support;
 using namespace bd::plugin::ui;
+using bd::test::ui_harness::UiEnv;
 
 namespace
 {
-    struct Rig
+    struct Rig : UiEnv
     {
-        Rig() : proc (makeProcessor()), anim (host), ctx { *proc, anim, {}, {} }, history (*proc), snap (ctx)
+        Rig() : history (*proc), snap (ctx)
         {
             ctx.beginEdit = [this] { history.begin(); };
             ctx.endEdit = [this] { history.end(); };
@@ -63,10 +65,6 @@ namespace
             return buf.getMagnitude (0, 512);
         }
 
-        std::unique_ptr<bd::plugin::Processor> proc;
-        juce::Component host;
-        Animator anim;
-        UiContext ctx;
         History history;
         SnapBlock snap;
         std::shared_ptr<const bd::WaveView> view;

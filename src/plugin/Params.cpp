@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <unordered_map>
 
 #include "core/voice/glide_sync.h"
 
@@ -233,12 +234,31 @@ namespace
 
 const std::array<ParamDef, kParamCount>& paramDefs() { return kDefs; }
 
+std::optional<std::size_t> paramIndex (std::string_view id)
+{
+    // Built once (a thread-safe static local) from kDefs: id -> its position in paramDefs(). The ids of kDefs are literals, so the views stay valid.
+    static const std::unordered_map<std::string_view, std::size_t> table = [] {
+        std::unordered_map<std::string_view, std::size_t> t;
+        t.reserve (kParamCount);
+        for (std::size_t i = 0; i < kParamCount; ++i)
+            t.emplace (kDefs[i].id, i);
+        return t;
+    }();
+    const auto it = table.find (id);
+    if (it == table.end())
+        return std::nullopt;
+    return it->second;
+}
+
 const ParamDef* findParam (std::string_view id)
 {
-    for (const auto& d : kDefs)
-        if (id == d.id)
-            return &d;
-    return nullptr;
+    const auto i = paramIndex (id);
+    return i ? &kDefs[*i] : nullptr;
+}
+
+int choiceIndex (double plain, int count)
+{
+    return std::clamp (static_cast<int> (std::lround (plain)), 0, count - 1);
 }
 
 double snapToStep (const ParamDef& def, double plain)

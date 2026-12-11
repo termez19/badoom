@@ -15,26 +15,17 @@
 #include "core/sound.h"
 #include "core/sound_spec.h"
 #include "core/take.h"
+#include "support/timing.h"
+#include "voice/voice_test_support.h"
 
 namespace {
 
 using bd::NoteRenderer;
 using bd::SoundSpec;
 
-double msSince(std::chrono::steady_clock::time_point t0) {
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-}
-
-template <class F>
-double bestOf3(F&& f) {
-    double best = 1e30;
-    for (int i = 0; i < 3; ++i) {
-        const auto t0 = std::chrono::steady_clock::now();
-        f();
-        best = std::min(best, msSince(t0));
-    }
-    return best;
-}
+using bd::test::bestOf;
+using bd::test::msSince;
+using bd::test::voice::masterAllOn;
 
 // A short spec keeps the tests fast; the timing test uses the default length.
 SoundSpec cleanSpec(double length = 500) {
@@ -48,16 +39,6 @@ SoundSpec dirtSpec(double length = 500) {
     s.dirt.amount = 0.6;
     s.dirt.character = bd::dirt::Character::Torn;
     return s;
-}
-
-// Every knob of the master on.
-void masterAllOn(SoundSpec& s) {
-    s.master.filter.amount = 0.3;
-    s.master.filter.res = 0.5;
-    s.master.filter.slope = 24;
-    s.master.wide.amount = 1;
-    s.master.out.push = 0.8;
-    s.master.out.mode = bd::master::MasterSettings::Mode::both;
 }
 
 bool sameTake(const bd::NoteTake& a, const bd::NoteTake& b) {
@@ -364,9 +345,9 @@ TEST_CASE("take_cache_timing", "[take_cache]") {
         for (const bool on : {false, true}) {
             SoundSpec s = spec;
             if (on) masterAllOn(s);
-            const double full = bestOf3([&] { REQUIRE(bd::buildNoteTake(s, 0) != nullptr); });
+            const double full = bestOf<3>([&] { REQUIRE(bd::buildNoteTake(s, 0) != nullptr); });
             const bd::PreMaster pm = bd::buildPreMaster(s, 0);
-            const double fin = bestOf3([&] { REQUIRE(bd::finishTake(pm, s.master) != nullptr); });
+            const double fin = bestOf<3>([&] { REQUIRE(bd::finishTake(pm, s.master) != nullptr); });
             std::printf("TIMING take_cache %s master %s: buildNoteTake %.1f ms, finishTake only %.1f ms\n", id, on ? "all-on" : "default", full,
                         fin);
         }
@@ -383,14 +364,14 @@ TEST_CASE("take_cache_timing", "[take_cache]") {
         REQUIRE(st.entries == 48);
         // master change, cache warm (best of 3, each run a new master value so nothing is shared but the PreMaster)
         int n = 0;
-        const double warm = bestOf3([&] {
+        const double warm = bestOf<3>([&] {
             SoundSpec m = spec;
             masterAllOn(m);
             m.master.out.push = 0.1 + 0.1 * ++n;
             for (int semi = -12; semi <= 35; ++semi) REQUIRE(r(m, semi) != nullptr);
         });
         // dirt change: every note misses (best of 3, a new amount each run)
-        const double miss = bestOf3([&] {
+        const double miss = bestOf<3>([&] {
             SoundSpec d = spec;
             masterAllOn(d);   // the same master as above, so the two numbers differ only by the cache
             d.dirt.amount = 0.3 + 0.1 * ++n;
@@ -435,9 +416,9 @@ TEST_CASE("take_cache_timing", "[take_cache]") {
     }
     for (const auto& [id, spec] : s3) {
         const int semi = 7;   // follow on: the sample is resampled per note, so a miss costs the resample too
-        const double miss = bestOf3([&] { REQUIRE(bd::buildNoteTake(spec, semi) != nullptr); });
+        const double miss = bestOf<3>([&] { REQUIRE(bd::buildNoteTake(spec, semi) != nullptr); });
         const bd::PreMaster pm = bd::buildPreMaster(spec, semi);
-        const double hit = bestOf3([&] { REQUIRE(bd::finishTake(pm, spec.master) != nullptr); });
+        const double hit = bestOf<3>([&] { REQUIRE(bd::finishTake(pm, spec.master) != nullptr); });
         NoteRenderer r;
         r(spec, 0);
         const std::size_t one = r.stats().bytes;

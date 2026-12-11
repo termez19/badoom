@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "core/jsmath.h"
+#include "core/jsval.h"
 #include "core/master/master_dsp.h"
 
 namespace bd::uimath
@@ -13,14 +14,14 @@ namespace
 {
 using master::MasterSettings;
 
-double clampD (double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }   // master.js:21
+using jsval::clamp;   // master.js:21
 
 struct Cx { double re, im; };
 
 // master.js:83-86 bqH: complex response at f Hz
 Cx bqH (const master::Coeffs& c, double f)
 {
-    const double w = (master::kTwoPi * f) / master::kSR;
+    const double w = (jsm::kTwoPi * f) / master::kSR;
     const double cr = jsm::cos (w), ci = -jsm::sin (w), c2r = jsm::cos (2 * w), c2i = -jsm::sin (2 * w);
     const double nr = c.b0 + c.b1 * cr + c.b2 * c2r, ni = c.b1 * ci + c.b2 * c2i;
     const double dr = 1 + c.a1 * cr + c.a2 * c2r, di = c.a1 * ci + c.a2 * c2i, d = dr * dr + di * di;
@@ -45,7 +46,7 @@ std::vector<double> filterResponseDb (const MasterSettings::Filter& filter, cons
         return out;
 
     const master::BqType type = c.type == master::kCutLp ? master::BqType::lp : master::BqType::hp;
-    const double k = jsm::pow (1 - clampD (f.res, 0, 0.9), -0.6);     // master.js:99 resK
+    const double k = jsm::pow (1 - clamp (f.res, 0, 0.9), -0.6);     // master.js:99 resK
     std::vector<master::Coeffs> list;
     if (f.slope == 24)
     {
@@ -90,7 +91,7 @@ double sideGain (double xover, double f)
     const Cx a = bqH (c1, f), b = bqH (c2, f);
     const double hp2 = (a.re * a.re + a.im * a.im) * (b.re * b.re + b.im * b.im);
     const std::vector<double>& h = master::hilbert (xover);
-    const double w = (master::kTwoPi * f) / master::kSR;
+    const double w = (jsm::kTwoPi * f) / master::kSR;
     double s = 0;
     for (std::size_t j = 0; j < h.size(); ++j)
         s += 2 * h[j] * jsm::sin (w * static_cast<double> (2 * j + 1));
@@ -167,14 +168,14 @@ std::vector<double> dirtGlyph (const dirt::DirtParams& set, int points)
     constexpr int per = kGlyphPeriod;
     std::vector<float> prev (static_cast<std::size_t> (per) * 5);   // S:1432
     for (std::size_t i = 0; i < prev.size(); ++i)
-        prev[i] = static_cast<float> (0.9 * jsm::sin (2 * 3.141592653589793 * static_cast<double> (i) / per));
+        prev[i] = static_cast<float> (0.9 * jsm::sin (2 * jsm::kPi * static_cast<double> (i) / per));
 
     std::vector<float> processed;
     const float* y = prev.data();
     if (set.amount > 0)   // S:1434
     {
         dirt::DirtCtx ctx;
-        ctx.note = 48000.0 / per;
+        ctx.note = kEngineSr / per;
         processed = dirt::processEx (prev.data(), static_cast<int> (prev.size()), set, ctx).samples;
         y = processed.data();
     }
@@ -185,7 +186,7 @@ std::vector<double> dirtGlyph (const dirt::DirtParams& set, int points)
     for (int j = 0; j <= N; ++j)
     {
         const long i = per * 2 + static_cast<long> (jsRound (static_cast<double> (j) / N * per * 2));   // S:1439
-        out.push_back (clampD (static_cast<double> (y[i]), -0.95, 0.95));
+        out.push_back (clamp (static_cast<double> (y[i]), -0.95, 0.95));
     }
     return out;
 }
@@ -206,14 +207,14 @@ double gRound (double v)
 // S:1556
 double fAmtOf (bool lowPass, double hz)
 {
-    return (lowPass ? -clampD (jsm::log (20000 / hz) / jsm::log (250), 0, 1)
-                    : clampD (jsm::log (hz / 20) / jsm::log (100), 0, 1)) + 0;
+    return (lowPass ? -clamp (jsm::log (20000 / hz) / jsm::log (250), 0, 1)
+                    : clamp (jsm::log (hz / 20) / jsm::log (100), 0, 1)) + 0;
 }
 
 // S:1555 (open end) and master.js:92-97
 double hzOf (bool lowPass, double amount)
 {
-    const double a = clampD (amount, -1, 1);
+    const double a = clamp (amount, -1, 1);
     if (lowPass)
         return a < 0 ? 20000 * jsm::pow (80.0 / 20000, -a) : 20000.0;
     return a > 0 ? 20 * jsm::pow (2000.0 / 20, a) : 20.0;
@@ -248,13 +249,13 @@ double StageGeom::gOfY (double y) const { return (zeroY() - y) / ampPx(); }
 double StageGeom::yOfF (double f) const
 {
     const double y0 = FT, y1 = FB, lnR = jsm::log (kFmax / kFmin);
-    return y1 - (y1 - y0) * clampD (jsm::log (clampD (f, kFmin, kFmax) / kFmin) / lnR, 0, 1);
+    return y1 - (y1 - y0) * clamp (jsm::log (clamp (f, kFmin, kFmax) / kFmin) / lnR, 0, 1);
 }
 
 double StageGeom::fOfY (double y) const
 {
     const double y0 = FT, y1 = FB, lnR = jsm::log (kFmax / kFmin);
-    return kFmin * jsm::exp (lnR * clampD ((y1 - y) / (y1 - y0), 0, 1));
+    return kFmin * jsm::exp (lnR * clamp ((y1 - y) / (y1 - y0), 0, 1));
 }
 
 double StageGeom::gridStepMs() const

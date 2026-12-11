@@ -16,9 +16,8 @@ namespace bd::dsp
 // 60 ms release, box average of the look-ahead minimum. Returns without change if no sample exceeds ceil.
 inline void limit (double* y, std::size_t n, double ceil)
 {
-    constexpr double sr = 48000.0;   // kick.js:16
-    const long long L = static_cast<long long> (jsRound (0.0015 * sr));
-    const double rel = 1 - jsm::exp (-1 / (0.06 * sr));
+    const long long L = static_cast<long long> (jsRound (0.0015 * kEngineSr));
+    const double rel = 1 - jsm::exp (-1 / (0.06 * kEngineSr));
     bool over = false;
     for (std::size_t i = 0; i < n; ++i)
         if (std::fabs (y[i]) > ceil) { over = true; break; }

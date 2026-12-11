@@ -5,7 +5,10 @@
 
 #include "core/dsp/biquad.h"
 #include "core/ui_math.h"
+#include "plugin/ui/DrawUtil.h"
+#include "plugin/ui/Gesture.h"
 #include "plugin/ui/MotionPrefs.h"
+#include "plugin/ui/SpecFrame.h"
 #include "plugin/ui/Theme.h"
 #include "plugin/ui/UiNum.h"
 
@@ -35,40 +38,23 @@ namespace
         return q;
     }
 
-    // Text with its middle on yMid; x = left, right or centre edge by j.
-    void text (juce::Graphics& g, const juce::String& s, float x, float yMid, juce::Justification j, float w = 150.0f)
-    {
-        float left = x;
-        if (j == juce::Justification::centredRight)
-            left = x - w;
-        else if (j == juce::Justification::centred)
-            left = x - w * 0.5f;
-        g.drawText (s, juce::Rectangle<float> (left, yMid - 6.0f, w, 12.0f), j, false);
-    }
+    // the label boxes of this panel: h 12, the middle of the box on yMid
+    constexpr draw::LabelBox box (float w = 150.0f) { return { w, 12.0f, 6.0f }; }
+
+    // the frequency axis: x0 .. x1 on the picture, 20 Hz .. 20 kHz
+    constexpr spec::Axes kAxes { PanelWide::kX0, 0.0, PanelWide::kX1 - PanelWide::kX0, 0.0, 0.0, 0.0 };
 
     juce::Path polyline (const std::vector<float>& xs, const std::vector<float>& ys)
     {
-        juce::Path p;
-        for (size_t i = 0; i < xs.size(); ++i)
-            if (i == 0)
-                p.startNewSubPath (xs[i], ys[i]);
-            else
-                p.lineTo (xs[i], ys[i]);
-        return p;
+        return draw::pathOf (static_cast<int> (xs.size()), [&] (int i) { return juce::Point<float> (xs[static_cast<size_t> (i)], ys[static_cast<size_t> (i)]); });
     }
 
-    void dashed (juce::Graphics& g, const juce::Path& p, float thickness = 1.0f)
-    {
-        constexpr float dashes[] = { 2.0f, 3.0f };
-        juce::Path d;
-        juce::PathStrokeType (thickness).createDashedStroke (d, p, dashes, 2);
-        g.fillPath (d);
-    }
+    constexpr draw::Dash kDash { 2.0f, 3.0f };
 }
 
 // ---- the maths --------------------------------------------------------------------------------------------------------
 
-double PanelWide::xOfHz (double hz) { return kX0 + std::log (hz / 20.0) / std::log (1000.0) * (kX1 - kX0); }
+double PanelWide::xOfHz (double hz) { return kAxes.xOfHz (hz); }
 double PanelWide::hzOfX (double x) { return 20.0 * std::pow (1000.0, clampD ((x - kX0) / (kX1 - kX0), 0.0, 1.0)); }
 double PanelWide::halfLine (double a) { return 0.6 + 1.1 * a; }
 double PanelWide::fanEdgeHz (double xover) { return std::min (xover * 2.0, hzOfX (kX1 - 22.0)); }
@@ -129,7 +115,7 @@ PanelWide::PanelWide (UiContext& ctx)
                      kBlurb);
     row_.onSelect = [this] (int) {
         ctx_.begin();
-        put (mono_, mono_.plain() > 0.5 ? 0.0 : 1.0);
+        putValue (mono_, mono_.plain() > 0.5 ? 0.0 : 1.0);
         ctx_.end();
     };
 
@@ -295,17 +281,10 @@ const std::vector<double>& PanelWide::sideGains (double xo)
 
 // ---- gestures -------------------------------------------------------------------------------------------------------
 
-void PanelWide::put (ParamBinding& b, double v)
-{
-    b.begin();
-    b.set (v);
-    b.end();
-}
-
 void PanelWide::reset()   // the double-click: no width, the crossover back to 1500 (the history step is the caller's)
 {
-    put (amount_, 0.0);
-    put (xover_, kXoverDefault);
+    putValue (amount_, 0.0);
+    putValue (xover_, kXoverDefault);
 }
 
 std::vector<PicHandle> PanelWide::handles()
@@ -315,15 +294,10 @@ std::vector<PicHandle> PanelWide::handles()
     const auto key = [this] (int lr, int ud, bool fine) {
         const auto s = keyStep (amount(), xover(), lr, ud, fine);
         if (lr != 0)
-            put (xover_, s.xover);
+            putValue (xover_, s.xover);
         if (ud != 0)
-            put (amount_, s.amount);
+            putValue (amount_, s.amount);
     };
-    const auto begin = [this] {
-        startAmount_ = amount();
-        startXover_ = xover();
-    };
-
     PicHandle p;   // the xy point: sideways = the crossover, up / down = the width, both in one gesture
     p.id = kPointId;
     p.kind = PicHandle::Kind::node;
@@ -334,16 +308,15 @@ std::vector<PicHandle> PanelWide::handles()
     p.axis = HandleArt::Axis::xy;
     p.off = fold_ > 0.5;
     p.colour = colourOf (Setting::wide);
-    p.start = [this, begin, pt] {
-        begin();
+    p.start = [this, pt] {
         tx_ = pt.x;
         up_ = amount() * kH * 0.5;
     };
     p.drag = [this] (const DragInfo& d) {
         if (d.first)
         {
-            xover_.begin();
-            amount_.begin();
+            touch_.touch (xover_);
+            touch_.touch (amount_);
         }
         tx_ = clampD (tx_ + d.dx, xOfHz (kXoverLo), xOfHz (kXoverHi));
         up_ = clampD (up_ - d.dy, 0.0, kH * 0.5);
@@ -351,15 +324,7 @@ std::vector<PicHandle> PanelWide::handles()
         xover_.set (s.xover);
         amount_.set (s.amount);
     };
-    p.end = [this] (bool cancel) {
-        if (cancel)
-        {
-            xover_.set (startXover_);
-            amount_.set (startAmount_);
-        }
-        xover_.end();
-        amount_.end();
-    };
+    p.end = [this] (bool cancel) { touch_.finish (cancel); };
     p.dbl = [this] { reset(); };
     p.key = key;
     p.hint = [this] { return widthText() + kGap + "mono below " + hzK (xover()); };
@@ -377,21 +342,16 @@ std::vector<PicHandle> PanelWide::handles()
         e.colour = colourOf (Setting::wide);
         e.axis = HandleArt::Axis::y;
         e.cursor = juce::MouseCursor::UpDownResizeCursor;
-        e.start = [this, begin] {
-            begin();
+        e.start = [this] {
             up_ = amount() * kH;
         };
         e.drag = [this, top] (const DragInfo& d) {
             if (d.first)
-                amount_.begin();
+                touch_.touch (amount_);
             up_ = clampD (up_ - (top ? 1.0 : -1.0) * d.dy, 0.0, kH);
             amount_.set (amountFromEdge (up_));
         };
-        e.end = [this] (bool cancel) {
-            if (cancel)
-                amount_.set (startAmount_);
-            amount_.end();
-        };
+        e.end = [this] (bool cancel) { touch_.finish (cancel); };
         e.dbl = [this] { reset(); };
         e.key = key;
         e.hint = hint;
@@ -418,7 +378,7 @@ void PanelWide::drawScope (juce::Graphics& g, juce::Colour colour, float aE)
     cross.startNewSubPath (cx - R, cy);
     cross.lineTo (cx + R, cy);
     g.strokePath (cross, juce::PathStrokeType (1.0f));
-    g.setColour (amount() == 0.0 || fold_ > 0.5 ? juce::Colour (0xff5a5a5a) : juce::Colour (0xff222222));
+    g.setColour (amount() == 0.0 || fold_ > 0.5 ? grey::offLine : juce::Colour (0xff222222));
     g.fillRect (cx, cy - R, 1.0f, 2 * R);
 
     const auto red = colourOf (Setting::wave).interpolatedWith (grey::t2, static_cast<float> (fold_));
@@ -434,7 +394,7 @@ void PanelWide::drawScope (juce::Graphics& g, juce::Colour colour, float aE)
     }
     g.setFont (mono (9.0f));
     g.setColour (monoCheck() ? grey::t1 : grey::t3);
-    text (g, monoCheck() ? "you hear mono" : "stereo out", 6.0f, 72.0f, juce::Justification::centredLeft, 100.0f);
+    draw::label (g, monoCheck() ? "you hear mono" : "stereo out", 6.0f, 72.0f, juce::Justification::centredLeft, box (100.0f));
 }
 
 void PanelWide::drawPicture (juce::Graphics& g, PicCanvas& canvas)
@@ -457,11 +417,11 @@ void PanelWide::drawPicture (juce::Graphics& g, PicCanvas& canvas)
     g.fillRect (x0, std::floor (ax), x1 - x0, 1.0f);
     g.setFont (mono (9.0f));
     g.setColour (grey::t3);
-    text (g, "100", std::floor (static_cast<float> (xOfHz (100.0))), ax + 10.0f, juce::Justification::centred, 40.0f);
-    text (g, "1k", std::floor (static_cast<float> (xOfHz (1000.0))), ax + 10.0f, juce::Justification::centred, 40.0f);
-    text (g, "10k", std::floor (static_cast<float> (xOfHz (10000.0))), ax + 10.0f, juce::Justification::centred, 40.0f);
-    text (g, "l", x1 + 8.0f, cy - static_cast<float> (kH) * 0.55f, juce::Justification::centredLeft, 14.0f);
-    text (g, "r", x1 + 8.0f, cy + static_cast<float> (kH) * 0.55f, juce::Justification::centredLeft, 14.0f);
+    draw::label (g, "100", std::floor (static_cast<float> (xOfHz (100.0))), ax + 10.0f, juce::Justification::centred, box (40.0f));
+    draw::label (g, "1k", std::floor (static_cast<float> (xOfHz (1000.0))), ax + 10.0f, juce::Justification::centred, box (40.0f));
+    draw::label (g, "10k", std::floor (static_cast<float> (xOfHz (10000.0))), ax + 10.0f, juce::Justification::centred, box (40.0f));
+    draw::label (g, "l", x1 + 8.0f, cy - static_cast<float> (kH) * 0.55f, juce::Justification::centredLeft, box (14.0f));
+    draw::label (g, "r", x1 + 8.0f, cy + static_cast<float> (kH) * 0.55f, juce::Justification::centredLeft, box (14.0f));
 
     // the guide of the crossover (not a control: the point is)
     {
@@ -469,7 +429,7 @@ void PanelWide::drawPicture (juce::Graphics& g, PicCanvas& canvas)
         guide.startNewSubPath (std::floor (X0) + 0.5f, 20.0f);
         guide.lineTo (std::floor (X0) + 0.5f, ax);
         g.setColour (colour.withAlpha (hotPoint ? 0.55f : 0.25f));
-        dashed (g, guide);
+        draw::dashedStroke (g, guide, 1.0f, kDash);
     }
 
     // the ribbon
@@ -523,19 +483,19 @@ void PanelWide::drawPicture (juce::Graphics& g, PicCanvas& canvas)
             for (size_t i = 0; i < hz.size(); ++i)
                 ys[i] = static_cast<float> (kCy + side * (halfLine (bright_[i]) + amt * kH * gain[i]));
             g.setColour (grey::t2.withAlpha (0.5f * static_cast<float> (fold_)));
-            dashed (g, polyline (xs, ys));
+            draw::dashedStroke (g, polyline (xs, ys), 1.0f, kDash);
         }
 
     // the words on the picture
     g.setFont (mono (9.0f));
     g.setColour (hotPoint ? grey::t1 : grey::t2);
     const bool right = X0 > 250.0f;
-    text (g, "mono below " + hzK (xo), X0 + (right ? -5.0f : 5.0f), 9.0f,
-          right ? juce::Justification::centredRight : juce::Justification::centredLeft);
+    draw::label (g, "mono below " + hzK (xo), X0 + (right ? -5.0f : 5.0f), 9.0f,
+                 right ? juce::Justification::centredRight : juce::Justification::centredLeft, box());
     g.setColour (grey::t3);
-    text (g, "mono", X0 - 8.0f, cy + 14.0f, juce::Justification::centredRight, 60.0f);
+    draw::label (g, "mono", X0 - 8.0f, cy + 14.0f, juce::Justification::centredRight, box (60.0f));
     if (amt == 0.0 && ! live && ! monoCheck())
-        text (g, "drag the point up to open the fan", x1, cy - 26.0f, juce::Justification::centredRight, 200.0f);
+        draw::label (g, "drag the point up to open the fan", x1, cy - 26.0f, juce::Justification::centredRight, box (200.0f));
 
     drawScope (g, colour, aE);
 }

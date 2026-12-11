@@ -16,15 +16,11 @@
 #include "core/take_source.h"
 #include "core/voice/played_render.h"
 #include "core/voice/voice_engine.h"
+#include "support/spec_helpers.h"
 
 namespace {
 
-bd::SoundSpec specFrom(const std::string& text) {
-    std::string err;
-    bd::json::Value v = bd::json::parse(text, err);
-    REQUIRE(err.empty());
-    return bd::fromJson(v);
-}
+using bd::test::specFrom;
 
 class Src final : public bd::TakeSource {
 public:

@@ -27,14 +27,7 @@ using Catch::Approx;
 namespace
 {
     // A UiContext with counters for the edit hooks.
-    struct Env
-    {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        int begins = 0, ends = 0;
-        UiContext ctx { *proc, anim, [this] { ++begins; }, [this] { ++ends; } };
-    };
+    using Env = bd::test::ui_harness::UiEnv;
 
     struct TestPanel : Panel
     {
@@ -652,9 +645,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_panel_modrow_selection_layout_and_blurb
 
     // real mouse presses: down and up on the same button click, a drag away does not
     const auto me = [&] (juce::Point<int> p) {
-        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p.toFloat(),
-                                 juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &row, &row,
-                                 juce::Time::getCurrentTime(), p.toFloat(), juce::Time::getCurrentTime(), 1, false);
+        return bd::test::ui_harness::mouseEvent (row, p.toFloat(), p.toFloat(), false);
     };
     chosen.clear();
     row.mouseDown (me (b0.getCentre()));

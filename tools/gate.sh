@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: sh tools/gate.sh   (from anywhere). One command proves steps 1-3 are done.
+# Usage: sh tools/gate.sh   (from anywhere). One command runs all the gates of the project.
 # Gates: G0 build, G1 ctest Release, G1d ctest Debug, G2 pluginval (VST3), G3 clap-validator (CLAP),
 #        G4 cli_smoke, G5 static checks, G6 editor snapshots (badoom_ui_tool snap). Prints PASS/FAIL per gate and a summary; exit code 0 only if all PASS.
 # Env: BADOOM_DEPS_DIR (ready dependency sources, see tools/configure.sh), BADOOM_PLUGINVAL, BADOOM_CLAP_VALIDATOR.

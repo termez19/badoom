@@ -10,7 +10,8 @@ namespace bd::plugin::ui
 namespace
 {
     // Splits `text` at spaces so that every line is at most `width` px in `font`. A word wider than the column is cut
-    // by characters (never in the help lines, but the function must not loop).
+    // by characters (never in the help lines, but the function must not loop). Not draw::wrapWords (DrawUtil.h): that one
+    // never cuts a long word, so its lines differ for a word wider than the column; kept as is.
     juce::StringArray wrap (const juce::Font& font, const juce::String& text, float width)
     {
         juce::StringArray out;

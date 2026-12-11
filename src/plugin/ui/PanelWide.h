@@ -13,6 +13,7 @@
 
 #include "core/wave_view.h"
 #include "plugin/ui/Animator.h"
+#include "plugin/ui/Gesture.h"
 #include "plugin/ui/ModeRow.h"
 #include "plugin/ui/Panel.h"
 #include "plugin/ui/PanelFilter.h"
@@ -81,7 +82,6 @@ private:
     void drawPicture (juce::Graphics&, PicCanvas&);
     void drawScope (juce::Graphics&, juce::Colour colour, float aE);
     std::vector<PicHandle> handles();
-    void put (ParamBinding&, double v);                   // one complete gesture
     void reset();                                         // amount 0 and crossover 1500 (double-click)
     void rebuildFan();                                    // brightness along x from the view
     void rebuildCloud();                                  // the scope's dots from the view and the crossover
@@ -97,7 +97,8 @@ private:
     std::shared_ptr<const bd::WaveView> view_;
 
     // the drag in hand
-    double tx_ = 0, up_ = 0, startAmount_ = 0, startXover_ = 0;
+    double tx_ = 0, up_ = 0;
+    ParamTouch touch_;                                    // the parameters the drag has begun, for the end and Esc
 
     double fold_ = 0, foldLastMs_ = 0;
     std::vector<double> bright_;                          // 0.22 .. 1 at the 121 points

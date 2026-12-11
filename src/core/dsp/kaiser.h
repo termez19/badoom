@@ -28,16 +28,14 @@ inline double besselI0 (double x) noexcept
 // kick.js:318-330. Taps for os 2 (95), 4 (191), anything else 255; beta 8.6, fc = 20500 / (48000 os), sum = 1.
 inline std::vector<double> decimFirDesign (int os)
 {
-    constexpr double pi = 3.141592653589793, twoPi = pi * 2.0;
-    constexpr double sr = 48000.0;   // kick.js:16
     const int N = os == 2 ? 95 : os == 4 ? 191 : 255;
-    const double beta = 8.6, fc = 20500.0 / (sr * os), M = (N - 1) / 2;
+    const double beta = 8.6, fc = 20500.0 / (kEngineSr * os), M = (N - 1) / 2;
     std::vector<double> h (static_cast<std::size_t> (N));
     double sum = 0;
     const double i0b = besselI0 (beta);
     for (int k = 0; k < N; ++k)
     {
-        const double m = k - M, sinc = m == 0 ? 2 * fc : jsm::sin (twoPi * fc * m) / (pi * m);
+        const double m = k - M, sinc = m == 0 ? 2 * fc : jsm::sin (jsm::kTwoPi * fc * m) / (jsm::kPi * m);
         const double r = m / M, w = besselI0 (beta * jsm::sqrt (std::max (0.0, 1 - r * r))) / i0b;
         h[static_cast<std::size_t> (k)] = sinc * w;
         sum += h[static_cast<std::size_t> (k)];

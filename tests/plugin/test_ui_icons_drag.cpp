@@ -1,5 +1,5 @@
-// C10 (PLAN 4.14): dirt, filter, wide, clip, glide and wave drag their main value by height only, with the up-down
-// cursor; layer and play are as before. The mouse events go straight into the handlers, no window.
+// C10 (PLAN 4.14): dirt, filter, wide, clip, glide, wave and (owner 2026-12-11) layer drag their main value by height
+// only, with the up-down cursor; play does not drag. The mouse events go straight into the handlers, no window.
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -52,8 +52,7 @@ namespace
         const auto start = centreOf (ic);
         const juce::Time t = juce::Time::getCurrentTime();
         auto ev = [&] (juce::Point<float> p, bool dragged) {
-            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
-                                     1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &ic, &ic, t, start, t, 1, dragged);
+            return bd::test::ui_harness::mouseEvent (ic, p, start, dragged, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1, t);
         };
         ic.mouseDown (ev (start, false));
         const int n = std::max (1, static_cast<int> (std::ceil (std::max (std::abs (dx), std::abs (dy)) / 10.0f)));
@@ -78,6 +77,7 @@ namespace
         { Setting::filter, "filterAmount", 0.3 },
         { Setting::glide, "glideMs", 90.0 },
         { Setting::wave, "wave", 1.0 },
+        { Setting::layer, "mixNoiseDb", -20.0 },
     };
 }
 
@@ -119,7 +119,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_iconsdrag_a_diagonal_drag_takes_only_th
     CHECK (a.get ("dirtAmount") == b.get ("dirtAmount"));
 }
 
-TEST_CASE_METHOD (PluginTestFixture, "ui_iconsdrag_cursor_is_up_down_for_the_six_not_for_layer_and_play")
+TEST_CASE_METHOD (PluginTestFixture, "ui_iconsdrag_cursor_is_up_down_for_all_but_play")
 {
     DragRig r;
     for (const auto& c : vertical)
@@ -127,7 +127,6 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_iconsdrag_cursor_is_up_down_for_the_six
         INFO (c.id);
         CHECK (r.bar.icon (c.s).getMouseCursor() == juce::MouseCursor::UpDownResizeCursor);
     }
-    CHECK_FALSE (r.bar.icon (Setting::layer).getMouseCursor() == juce::MouseCursor::UpDownResizeCursor);
     CHECK_FALSE (r.bar.icon (Setting::play).getMouseCursor() == juce::MouseCursor::UpDownResizeCursor);
 
     // the cursor stays the same during the drag
@@ -135,8 +134,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_iconsdrag_cursor_is_up_down_for_the_six
     const auto start = centreOf (dirt);
     const juce::Time t = juce::Time::getCurrentTime();
     auto ev = [&] (juce::Point<float> p, bool dragged) {
-        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
-                                 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &dirt, &dirt, t, start, t, 1, dragged);
+        return bd::test::ui_harness::mouseEvent (dirt, p, start, dragged, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1, t);
     };
     dirt.mouseDown (ev (start, false));
     dirt.mouseDrag (ev (start + juce::Point<float> (0.0f, -20.0f), true));
@@ -146,20 +144,9 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_iconsdrag_cursor_is_up_down_for_the_six
     CHECK (dirt.getMouseCursor() == juce::MouseCursor::UpDownResizeCursor);
 }
 
-TEST_CASE_METHOD (PluginTestFixture, "ui_iconsdrag_layer_still_takes_up_and_right_and_play_nothing")
+TEST_CASE_METHOD (PluginTestFixture, "ui_iconsdrag_play_drag_does_nothing")
 {
     DragRig r;
-    auto& layer = r.bar.icon (Setting::layer);
-    // hitSource off: noiseLevel 0..3, 180 px
-    CHECK (r.get ("hitSource") == 0.0);
-    dragIcon (layer, 0.0f, -90.0f);
-    CHECK_THAT (r.get ("noiseLevel"), WithinAbs (1.5, 0.011));
-    r.set ("noiseLevel", 0.0);
-    dragIcon (layer, 90.0f, 0.0f);   // right = more, as before
-    CHECK_THAT (r.get ("noiseLevel"), WithinAbs (1.5, 0.011));
-    dragIcon (layer, -90.0f, 0.0f);  // left = less
-    CHECK_THAT (r.get ("noiseLevel"), WithinAbs (0.0, 0.011));
-
     // play: a drag does nothing in any direction
     const double note = r.get ("playStyle");
     for (auto d : { juce::Point<float> (0.0f, -100.0f), juce::Point<float> (80.0f, 0.0f), juce::Point<float> (0.0f, 100.0f) })

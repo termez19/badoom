@@ -6,12 +6,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
+#include "support/timing.h"
 #include "plugin/ui/Glow.h"
 #include "plugin/ui/Theme.h"
 
 using namespace bd::test::plugin_support;
 using namespace bd::plugin::ui;
+using bd::test::ui_harness::blackImage;
 
 namespace
 {
@@ -25,18 +28,6 @@ namespace
         return p;
     }
 
-    juce::Image blackImage (int w, int h)
-    {
-        juce::Image img (juce::Image::ARGB, w, h, true, juce::NativeImageType());
-        juce::Graphics g (img);
-        g.fillAll (juce::Colours::black);
-        return img;
-    }
-
-    double ms (std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b)
-    {
-        return std::chrono::duration<double, std::milli> (b - a).count();
-    }
 }
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_glow_graphics_reports_physical_scale")
@@ -306,12 +297,8 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_glow_snapshots_and_timing")
         CHECK (cache.bakes() == 1);
         // something is lit around the line and the far corner stays black
         CHECK (img.getPixelAt (0, 0) == juce::Colours::black);
-        auto file = bd::test::ui_support::snapshotDir().getChildFile (juce::String ("ui_glow_icon_") + (scale == 1.0f ? "1x" : "2x") + ".png");
-        file.deleteFile();
-        juce::FileOutputStream out (file);
-        juce::PNGImageFormat png;
-        REQUIRE (out.openedOk());
-        CHECK (png.writeImageToStream (img, out));
+        const auto file = bd::test::ui_support::snapshotDir().getChildFile (juce::String ("ui_glow_icon_") + (scale == 1.0f ? "1x" : "2x") + ".png");
+        REQUIRE (bd::test::ui_harness::writePng (img, file));
     }
 
     // timing: one bake at 108x58 logical @2 and one cached draw (best of 5)
@@ -323,8 +310,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_glow_snapshots_and_timing")
     {
         const auto t0 = std::chrono::steady_clock::now();
         const auto baked = GlowCache::bake (path, col, kIconRecipe, 2.0f);
-        const auto t1 = std::chrono::steady_clock::now();
-        bestBake = std::min (bestBake, ms (t0, t1));
+        bestBake = std::min (bestBake, bd::test::msSince (t0));
         CHECK (baked.image.isValid());
     }
     cache.drawAt (g, path, col, kIconRecipe, 5, 2.0f);
@@ -333,8 +319,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_glow_snapshots_and_timing")
         const auto t0 = std::chrono::steady_clock::now();
         for (int k = 0; k < 100; ++k)
             cache.drawAt (g, path, col, kIconRecipe, 5, 2.0f);
-        const auto t1 = std::chrono::steady_clock::now();
-        bestDraw = std::min (bestDraw, ms (t0, t1) / 100.0);
+        bestDraw = std::min (bestDraw, bd::test::msSince (t0) / 100.0);
     }
     std::printf ("[ui_glow] bake 108x58 @2 (kIconRecipe): %.3f ms, cached draw: %.4f ms, image bytes: %zu\n", bestBake, bestDraw, cache.bytes());
     CHECK (cache.bakes() == 1);

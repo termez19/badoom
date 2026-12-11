@@ -247,26 +247,26 @@ inline std::vector<double> gainCurve (const std::vector<double>& req, double rel
     const double rel = 1 - jsm::exp (-1 / ((relMs / 1000) * kSR));
     std::vector<double> m (req.size());
     std::vector<std::int32_t> q (req.size());
-    std::ptrdiff_t h = 0, t = 0, r = n - 1;
-    for (std::ptrdiff_t i = n - 1; i >= 0; --i) { // master.js:300 min over [i, i + L], deque from the right
-        while (r >= i) {
-            const double v = req[static_cast<std::size_t> (r)];
-            while (t > h && req[static_cast<std::size_t> (q[static_cast<std::size_t> (t - 1)])] >= v)
-                --t;
-            q[static_cast<std::size_t> (t++)] = static_cast<std::int32_t> (r);
-            --r;
-        }
-        while (q[static_cast<std::size_t> (h)] > i + L)
-            ++h;
-        m[static_cast<std::size_t> (i)] = req[static_cast<std::size_t> (q[static_cast<std::size_t> (h)])];
-    }
-    // master.js:305 release and master.js:307 box average L + 1 in one pass (the box reads the finished gains m[i - L - 1])
+    std::ptrdiff_t h = 0, t = 0, r = 0;
+    // master.js:300 min over [i, i + L], master.js:305 release and master.js:307 box average L + 1 in one pass. The minimum
+    // comes from a deque filled from the left: a min is exact, so it is the value of the JS deque from the right (req holds
+    // no NaN and no -0), and its compares overlap the release chain. The box reads the finished gains m[i - L - 1].
     double g = 1;
     std::vector<double> out (req.size());
     double acc = 0;
     for (std::ptrdiff_t i = 0; i < n; ++i) {
+        const std::ptrdiff_t e = (n - 1 < i + L) ? n - 1 : i + L;
+        while (r <= e) {
+            const double v = req[static_cast<std::size_t> (r)];
+            while (t > h && req[static_cast<std::size_t> (q[static_cast<std::size_t> (t - 1)])] >= v)
+                --t;
+            q[static_cast<std::size_t> (t++)] = static_cast<std::int32_t> (r);
+            ++r;
+        }
+        while (q[static_cast<std::size_t> (h)] < i)
+            ++h;
         const double a = g + (1 - g) * rel;
-        const double mi = m[static_cast<std::size_t> (i)];
+        const double mi = req[static_cast<std::size_t> (q[static_cast<std::size_t> (h)])];
         g = limit_detail::jsMin (mi, a);
         m[static_cast<std::size_t> (i)] = g;
         acc += g;

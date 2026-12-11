@@ -1,7 +1,9 @@
 #include "plugin/ui/IconControl.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 #include "core/master/master_settings.h"
@@ -9,6 +11,7 @@
 #include "core/voice/glide_sync.h"
 #include "plugin/Params.h"
 #include "plugin/PluginProcessor.h"
+#include "plugin/ui/MixStrip.h"
 #include "plugin/ui/UiNum.h"
 
 namespace bd::plugin::ui
@@ -294,47 +297,117 @@ namespace
         return a;
     }
 
-    // ------------------------------------------------------------------------------------------------ layer (new)
+    // ------------------------------------------------------------------------------------------------ layer (MIX lanes)
+    // The icon is one fader for the three LAYERS lanes of MIX together (owner 2026-12-11): a drag moves the dB of tick,
+    // sample and noise by the same amount, so their balance stays; their on / off switches are not touched. u is the
+    // height in MIX (MixStrip::hFrac) of the loudest of the three. Every lane goes from its dB at the start of the
+    // gesture, so a lane pressed down to -60 comes back to its place when the drag goes up again.
     struct LayerState
     {
-        LayerState (Processor& p, std::function<void()> ch)
-            : source (p, "hitSource", ch), hit (p, "hitLevel", ch), noise (p, "noiseLevel", std::move (ch))
-        {
-        }
-        ParamBinding source, hit, noise;
-        Gesture g;
+        static constexpr int kCount = 3;
+        static constexpr const char* kDb[kCount] = { "mixHitDb", "mixSampleDb", "mixNoiseDb" };
+        static constexpr const char* kOn[kCount] = { "mixHitOn", "mixSampleOn", "mixNoiseOn" };
 
-        bool viaHit() const { return source.plain() >= 0.5; }   // hitSource is not off
-        ParamBinding& active() { return viaHit() ? hit : noise; }
-        double maxOf() const { return viaHit() ? findParam ("hitLevel")->max : findParam ("noiseLevel")->max; }
+        LayerState (Processor& p, const std::function<void()>& ch) : proc (p)
+        {
+            for (std::size_t i = 0; i < kCount; ++i)
+            {
+                db[i] = std::make_unique<ParamBinding> (p, kDb[i], ch);
+                on[i] = std::make_unique<ParamBinding> (p, kOn[i], ch);
+            }
+        }
+        Processor& proc;
+        std::array<std::unique_ptr<ParamBinding>, kCount> db, on;
+        Gesture g;
+        bool held = false;                     // a gesture is open: start / topStart hold
+        std::array<double, kCount> start {};   // the dB of each lane at the start of the gesture
+        double topStart = -60.0;
+
+        double top() const   // the loudest dB of the three
+        {
+            double t = -60.0;
+            for (const auto& b : db)
+                t = std::max (t, b->plain());
+            return t;
+        }
+        bool sounds (std::size_t i) const
+        {
+            if (i == 1 && proc.layerSample() == nullptr)
+                return false;   // no file: the sample lane is silent whatever its switch says
+            return on[i]->plain() >= 0.5 && db[i]->plain() > -60.0;
+        }
+        double topSounding() const   // the loudest dB of the lanes that sound, -60 when none does
+        {
+            double t = -60.0;
+            for (std::size_t i = 0; i < kCount; ++i)
+                if (sounds (i))
+                    t = std::max (t, db[i]->plain());
+            return t;
+        }
+        void hold()
+        {
+            for (std::size_t i = 0; i < kCount; ++i)
+                start[i] = db[i]->plain();
+            topStart = top();
+            held = true;
+        }
     };
 
     Axis layerAxis (UiContext& ctx, std::function<void()> changed)
     {
-        auto s = std::make_shared<LayerState> (ctx.proc, std::move (changed));
+        auto s = std::make_shared<LayerState> (ctx.proc, changed);
         Axis a;
         a.owner = s;
         a.uLo = 0.0;
         a.uHi = 1.0;
         a.px = 180.0;
         a.step = 0.05;
-        a.getU = [s] { return std::clamp (s->active().plain() / s->maxOf(), 0.0, 1.0); };
-        a.setU = [s] (double u) { s->g.set (s->active(), std::clamp (u, 0.0, 1.0) * s->maxOf()); };
-        a.reset = [s] {   // the default of the parameter the drag would move
-            s->g.set (s->active(), s->active().def());
+        a.getU = [s] { return MixStrip::hFrac (s->top()); };
+        a.setU = [s] (double u) {
+            if (! s->held)
+                s->hold();
+            const double delta = MixStrip::dbOfFrac (std::clamp (u, 0.0, 1.0)) - s->topStart;
+            for (std::size_t i = 0; i < LayerState::kCount; ++i)
+            {
+                // std::round as MixStrip::applyLevel: the same 0.1 dB grid as a drag in MIX
+                const double d = std::clamp (std::round ((s->start[i] + delta) * 10.0) / 10.0, -60.0, 12.0);
+                if (d != s->db[i]->plain())
+                    s->g.set (*s->db[i], d);
+            }
+        };
+        a.reset = [s] {   // every lane at its default dB
+            for (auto& b : s->db)
+                s->g.set (*b, b->def());
             s->g.end();
         };
-        a.isOn = [s] { return (s->viaHit() && s->hit.plain() > 0.0) || s->noise.plain() > 0.0; };
+        a.isOn = [s] {
+            for (std::size_t i = 0; i < LayerState::kCount; ++i)
+                if (s->sounds (i))
+                    return true;
+            return false;
+        };
         a.level = [s]() -> Level {
-            const double u = std::clamp (s->active().plain() / s->maxOf(), 0.0, 1.0);
+            const double u = MixStrip::hFrac (s->topSounding());
             return { 0.1f, static_cast<float> (0.8 * u), static_cast<float> (u) };
         };
-        a.readout = [s] (double u) -> juce::String {
-            const double plain = std::clamp (u, 0.0, 1.0) * s->maxOf();
-            const char* name = ! s->viaHit() ? "noise" : (s->source.plain() >= 1.5 ? "sample" : "click");
-            return juce::String (name) + " " + juce::String (plain, 2);
+        a.readout = [s] (double) -> juce::String {   // the change of this gesture
+            if (s->top() <= -60.0)
+                return "layers off";
+            const double d = s->held ? std::round ((s->top() - s->topStart) * 10.0) / 10.0 : 0.0;
+            return juce::String ("layers ") + (d > 0.0 ? "+" : "") + juce::String (d, 1) + " dB";
         };
-        wireGesture (a, s);
+        a.begin = [s] {
+            s->g.items.clear();
+            s->hold();
+        };
+        a.end = [s] {
+            s->g.end();
+            s->held = false;
+        };
+        a.cancel = [s] {
+            s->g.cancel();
+            s->held = false;
+        };
         return a;
     }
 }
@@ -542,8 +615,8 @@ bool IconControl::verticalOnly (Setting s) noexcept
         case Setting::wide:
         case Setting::clip:
         case Setting::glide:
-        case Setting::wave:   return true;
-        case Setting::layer:
+        case Setting::wave:
+        case Setting::layer:  return true;
         case Setting::play:   return false;
     }
     return false;
@@ -605,7 +678,7 @@ void IconControl::mouseDrag (const juce::MouseEvent& e)
 
     if (! moved_)
     {
-        if ((e.position - downPos_).getDistanceFromOrigin() < static_cast<float> (tapPx))   // S:1415
+        if ((e.position - downPos_).getDistanceFromOrigin() < static_cast<float> (num::kTapPx))   // S:1415
             return;
         moved_ = true;
         if (! axis_.canDrag())
@@ -621,7 +694,7 @@ void IconControl::mouseDrag (const juce::MouseEvent& e)
     if (! dragging_)
         return;
 
-    // Up = more (S:1414); dirt, filter, wide, clip, glide and wave ignore the horizontal move, layer takes up or right.
+    // Up = more (S:1414); every icon that drags ignores the horizontal move.
     const auto d = e.position - last;
     applyDrag (static_cast<double> ((verticalOnly (setting_) ? 0.0f : d.x) - d.y), e.mods.isShiftDown());
 }

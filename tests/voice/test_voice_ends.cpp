@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "core/dsp/curves.h"
+#include "support/bits.h"
 #include "voice/voice_test_support.h"
 
 using namespace bd;
@@ -124,10 +125,7 @@ Ends measure (const std::vector<float>& out, double sr, int from, int to, const 
     return r;
 }
 
-bool sameBits (const std::vector<float>& a, const std::vector<float>& b, int n)
-{
-    return std::memcmp (a.data(), b.data(), static_cast<size_t> (n) * sizeof (float)) == 0;
-}
+using bd::test::sameBitsN;
 
 }  // namespace
 
@@ -207,8 +205,8 @@ TEST_CASE ("voice_ends_trigger_release_starts_at_the_sustain_dot", "[voice]")
             const auto out = run (true, false);
             const auto tap = run (false, false);
             CHECK (allFinite (out));
-            CHECK (sameBits (out, run (true, true), total));   // note-off changes nothing
-            CHECK (sameBits (out, tap, pure));                 // up to the cross-fade: the plain tap, bit for bit
+            CHECK (sameBitsN (out, run (true, true), static_cast<size_t> (total)));   // note-off changes nothing
+            CHECK (sameBitsN (out, tap, static_cast<size_t> (pure)));                 // up to the cross-fade: the plain tap, bit for bit
             CHECK (maxAbs (tap, end + 10, total) > 0.05);      // the plain tap sings on there
 
             auto E = [&] (int k) {
@@ -239,7 +237,7 @@ TEST_CASE ("voice_ends_trigger_release_off_by_default_keeps_the_whole_take", "[v
     const int total = kOLen + 2000;
     const auto ra = render (a.eng, { on (0, midiOf (0)) }, total);
     const auto rb = render (b.eng, { on (0, midiOf (0)) }, total);
-    CHECK (sameBits (ra, rb, total));
+    CHECK (sameBitsN (ra, rb, static_cast<size_t> (total)));
     CHECK (maxAbs (ra, 20000, 30000) > 0.05);   // the drawn tail after th plays
 }
 

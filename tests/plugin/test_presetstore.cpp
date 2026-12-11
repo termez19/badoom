@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiTestSupport.h"
 #include "core/env_fit.h"
 #include "core/json.h"
 #include "core/preset.h"
@@ -33,16 +34,9 @@ namespace
 {
     std::string specText (const SoundSpec& s) { return bd::json::write (bd::toJson (s)); }
 
-    struct TempDir
+    struct TempDir : bd::test::ui_support::PresetTempDir
     {
-        juce::File root;
-        TempDir()
-        {
-            root = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("zz_presetstore_" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt64()));
-            REQUIRE (root.createDirectory().wasOk());
-        }
-        ~TempDir() { root.deleteRecursively(); }
-        juce::File presets() const { return root.getChildFile ("presets"); }
+        TempDir() : PresetTempDir ("zz_presetstore_") {}
     };
 
     std::array<float, kParamCount> rawValues (Processor& p)

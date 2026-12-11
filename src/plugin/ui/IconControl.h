@@ -52,7 +52,7 @@ struct Axis
 };
 
 // The axis of a setting with its host parameters (bindings built here; `changed` runs on every change of any of them,
-// by the host or by this axis). Glide off is u < 0, LAYER drags hitLevel when hitSource is not off, else noiseLevel.
+// by the host or by this axis). Glide off is u < 0; LAYER moves the dB of the MIX lanes tick, sample and noise together.
 Axis makeAxis (Setting, UiContext&, std::function<void()> changed);
 
 // The colour of an icon in a state (S:43-53, 94-100): off grey, hover 55 % of the hue over #2a2a2a, on/open the hue,
@@ -84,9 +84,7 @@ public:
     // Tests: every repaint of this icon goes through here.
     std::function<void (const juce::Rectangle<int>&)> repaintHookForTest;
 
-    static constexpr int tapPx = 4;   // S:1415
-
-    // The drag of the main value goes by height only (cursor up-down): everything but layer and play (PLAN 4.14).
+    // The drag of the main value goes by height only (cursor up-down): every icon but play (PLAN 4.14, owner 2026-12-11).
     static bool verticalOnly (Setting) noexcept;
 
     void paint (juce::Graphics&) override;

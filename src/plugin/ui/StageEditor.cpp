@@ -5,6 +5,7 @@
 
 #include "core/dsp/curves.h"
 #include "plugin/PluginProcessor.h"
+#include "plugin/ui/StageText.h"
 #include "plugin/ui/Theme.h"
 
 namespace bd::plugin::ui
@@ -14,7 +15,7 @@ namespace
     using Kind = CurveEdit::Hit::Kind;
     using Env = CurveEdit::Env;
 
-    // part3:164-165
+    // part3:164-165. Not the fms of StageView.cpp: this one rounds t * 10 first, so 9.96 prints "10 ms" (see StageText.h).
     std::string fms (double t)
     {
         const double r = std::round (t * 10.0) / 10.0;
@@ -22,8 +23,8 @@ namespace
             return juce::String (r, 1).toStdString() + " ms";
         return std::to_string (static_cast<long long> (std::llround (t))) + " ms";
     }
-    std::string pct (double g) { return std::to_string (static_cast<long long> (std::llround (g * 100.0))) + "%"; }
-    // part3:296-297
+    std::string pct (double g) { return pctText (g); }
+    // part3:296-297. Not CurveEdit.cpp rnd / lvl (jsRound): a negative half and the sign of zero differ (see StageText.h).
     double rnd (double v) { return v < 10.0 ? std::round (v * 10.0) / 10.0 : std::round (v); }
     double lvl (double v) { return std::clamp (std::round (v * 100.0) / 100.0, 0.0, 1.0); }
 
@@ -31,8 +32,6 @@ namespace
     {
         return std::abs (c) < 0.03 ? "straight" : c < 0 ? "fast at first, then slower" : "slow at first, then faster";
     }
-
-    const juce::Colour kText (0xffe6e6e6), kDim (0xff7d7d7d), kHint (0xff555555), kEdge (0xff2a2a2a);
 
     juce::Font plateFont() { return mono (9.0f); }
     float widthOf (const juce::Font& f, const std::string& s)
@@ -65,11 +64,17 @@ namespace
         return out;
     }
 
-    void textAt (juce::Graphics& g, const std::string& s, float x, float yMid, juce::Justification j = juce::Justification::centredLeft)
+    // w = the width of s in the current font, when it is known already (the plate keeps it)
+    void textAtW (juce::Graphics& g, const std::string& s, float x, float yMid, float width, juce::Justification j = juce::Justification::centredLeft)
     {
-        const float w = widthOf (g.getCurrentFont(), s) + 2.0f;
+        const float w = width + 2.0f;
         const float x0 = j == juce::Justification::centred ? x - w * 0.5f : x;
         g.drawText (juce::String (s), juce::Rectangle<float> (x0, yMid - 7.0f, w, 14.0f), j, false);
+    }
+
+    void textAt (juce::Graphics& g, const std::string& s, float x, float yMid, juce::Justification j = juce::Justification::centredLeft)
+    {
+        textAtW (g, s, x, yMid, widthOf (g.getCurrentFont(), s), j);
     }
 
     juce::MouseCursor cursorOf (StageEditor::Cursor c)
@@ -417,7 +422,7 @@ CurveEdit::State StageEditor::numState (const CurveEdit::State& from, int id, do
     for (int i = 2; i < n - 1; ++i)
     {
         const double t = s.amp[static_cast<std::size_t> (i)].t;
-        if (t > ta + gap && t < ts - gap)
+        if (CurveEdit::extraPlays (t, ta, ts))
         {
             next = std::min (next, t);
             prev = std::max (prev, t);
@@ -950,6 +955,36 @@ StageEditor::Plate StageEditor::plate() const
     return plateOf (o);
 }
 
+// The wrap measures whole lines, so it is not cheap: it is done again only when the plate changed.
+const StageEditor::PlateLayout& StageEditor::layoutOf (const Plate& pl) const
+{
+    if (layout_.key == pl && layout_.count > 0)
+        return layout_;
+    const auto font = plateFont();
+    PlateLayout n;
+    n.key = pl;
+    n.headW = widthOf (font, pl.head);
+    n.w = n.headW;
+    n.count = 1;
+    for (const auto& l : pl.lines)
+        for (auto& s : wrap (font, l, kPlateWrap))
+        {
+            const float sw = widthOf (font, s);
+            n.w = std::max (n.w, sw);
+            n.widths.push_back (sw);
+            n.rows.push_back (std::move (s));
+            ++n.count;
+        }
+    if (! pl.hint.empty())
+    {
+        n.hintW = widthOf (font, pl.hint);
+        n.w = std::max (n.w, n.hintW);
+        ++n.count;
+    }
+    layout_ = std::move (n);
+    return layout_;
+}
+
 juce::Rectangle<float> StageEditor::plateBox (const Plate& pl) const
 {
     if (pl.empty())
@@ -968,22 +1003,9 @@ juce::Rectangle<float> StageEditor::plateBox (const Plate& pl) const
     }
     if (! a)
         return {};
-    const auto font = plateFont();
-    float w = widthOf (font, pl.head);
-    int count = 1;
-    for (const auto& l : pl.lines)
-        for (const auto& s : wrap (font, l, kPlateWrap))
-        {
-            w = std::max (w, widthOf (font, s));
-            ++count;
-        }
-    if (! pl.hint.empty())
-    {
-        w = std::max (w, widthOf (font, pl.hint));
-        ++count;
-    }
-    w += 16.0f;
-    const float hh = static_cast<float> (count) * kLineH + 8.0f;
+    const auto& lay = layoutOf (pl);
+    const float w = lay.w + 16.0f;
+    const float hh = static_cast<float> (lay.count) * kLineH + 8.0f;
     const float W = static_cast<float> (geom_.W), WB = static_cast<float> (geom_.WB);
     float x = a->x + 14.0f, y = a->y + 14.0f;
     if (x + w > W - 6.0f)
@@ -1206,10 +1228,10 @@ void StageEditor::paintQ (juce::Graphics& g) const
     const bool q = help_ || current().kind == Over::Kind::q;
     g.setColour (juce::Colours::black);
     g.fillEllipse (r);
-    g.setColour (help_ ? amp : q ? kDim : juce::Colour (0xff444444));
+    g.setColour (help_ ? amp : q ? grey::t2 : juce::Colour (0xff444444));
     g.drawEllipse (r, 1.2f);
     g.setFont (plateFont());
-    g.setColour (help_ ? amp : kDim);
+    g.setColour (help_ ? amp : grey::t2);
     textAt (g, "?", r.getCentreX(), r.getCentreY() + 0.5f, juce::Justification::centred);
 }
 
@@ -1223,21 +1245,21 @@ void StageEditor::paintPlate (juce::Graphics& g) const
         return;
     g.setColour (juce::Colour::fromFloatRGBA (0.0f, 0.0f, 0.0f, 0.95f));
     g.fillRect (box);
-    g.setColour (kEdge);
+    g.setColour (grey::dim);
     g.drawRect (box, 1.0f);
     const auto font = plateFont();
     g.setFont (font);
     float y = box.getY() + 10.0f;
-    g.setColour (kText);
-    textAt (g, pl.head, box.getX() + 8.0f, y);
-    g.setColour (kDim);
-    for (const auto& l : pl.lines)
-        for (const auto& s : wrap (font, l, kPlateWrap))
-            textAt (g, s, box.getX() + 8.0f, y += kLineH);
+    g.setColour (grey::t1);
+    const auto& lay = layoutOf (pl);
+    textAtW (g, pl.head, box.getX() + 8.0f, y, lay.headW);
+    g.setColour (grey::t2);
+    for (std::size_t i = 0; i < lay.rows.size(); ++i)
+        textAtW (g, lay.rows[i], box.getX() + 8.0f, y += kLineH, lay.widths[i]);
     if (! pl.hint.empty())
     {
-        g.setColour (kHint);
-        textAt (g, pl.hint, box.getX() + 8.0f, y += kLineH);
+        g.setColour (grey::t3);
+        textAtW (g, pl.hint, box.getX() + 8.0f, y += kLineH, lay.hintW);
     }
 }
 
@@ -1337,7 +1359,7 @@ void StageEditor::paintHelp (juce::Graphics& g) const
     const auto& box = h.box;
     g.setColour (juce::Colour::fromFloatRGBA (0.0f, 0.0f, 0.0f, 0.96f));
     g.fillRect (box);
-    g.setColour (kEdge);
+    g.setColour (grey::dim);
     g.drawRect (box, 1.0f);
     g.setFont (plateFont());
 
@@ -1358,14 +1380,14 @@ void StageEditor::paintHelp (juce::Graphics& g) const
         const float x0 = box.getX() + 16.0f + static_cast<float> (k) * h.cw, w = h.cw - 20.0f, y0 = box.getY() + 16.0f;
         g.setColour (amp);
         textAt (g, std::to_string (k + 1), x0, y0);
-        g.setColour (kText);
+        g.setColour (grey::t1);
         textAt (g, h.title[static_cast<std::size_t> (k)], x0 + 14.0f, y0);
         // the key: down (filled) while it is held
         const bool down = h.note ? k < 2 : k == 0;
         const juce::Rectangle<float> key (x0 + w - 26.0f, y0 - 4.0f + (down ? 4.0f : 0.0f), 26.0f, down ? 6.0f : 10.0f);
         g.setColour (down ? amp.withAlpha (0.9f) : juce::Colours::black);
         g.fillRect (key);
-        g.setColour (down ? amp : kHint);
+        g.setColour (down ? amp : grey::t3);
         g.drawRect (key.reduced (0.5f), 1.0f);
 
         // the glyph: the real envelope squeezed into a box, the part of this step bright
@@ -1416,16 +1438,16 @@ void StageEditor::paintHelp (juce::Graphics& g) const
         if (h.note && k != 2 && ! h.mu)
             textAt (g, "hold", X (cum[1]), Y (sg) - 11.0f, juce::Justification::centred);
         textAt (g, "release", X (1.0) - widthOf (g.getCurrentFont(), "release") - 2.0f, Y (0.0) - 11.0f);
-        g.setColour (kDim);
+        g.setColour (grey::t2);
         const auto& body = h.body[static_cast<std::size_t> (k)];
         for (std::size_t j = 0; j < body.size(); ++j)
             textAt (g, body[j], x0, gy + gh + 14.0f + static_cast<float> (j) * kLineH);
     }
     const float fy = box.getY() + 16.0f + 18.0f + 58.0f + 14.0f + static_cast<float> (h.rows) * kLineH + 14.0f;
-    g.setColour (kText);
+    g.setColour (grey::t1);
     for (std::size_t j = 0; j < h.l1.size(); ++j)
         textAt (g, h.l1[j], box.getX() + 16.0f, fy + static_cast<float> (j) * kLineH);
-    g.setColour (kHint);
+    g.setColour (grey::t3);
     for (std::size_t j = 0; j < h.l2.size(); ++j)
         textAt (g, h.l2[j], box.getX() + 16.0f, fy + static_cast<float> (h.l1.size() + j) * kLineH + 4.0f);
 }

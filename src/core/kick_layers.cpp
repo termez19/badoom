@@ -13,8 +13,8 @@ namespace bd {
 
 namespace {
 
-constexpr double kSR = 48000.0;  // kick.js:16
-constexpr double kPi = 3.141592653589793;  // Math.PI
+constexpr double kSR = kEngineSr;  // kick.js:16
+using jsm::kPi;
 
 dsp::SvfMode svfMode(NoiseType t) {
     switch (t) {

@@ -15,6 +15,7 @@
 #include "plugin/PluginProcessor.h"
 #include "plugin/ui/Animator.h"
 #include "plugin/ui/IconControl.h"
+#include "plugin/ui/MixStrip.h"
 #include "plugin/ui/TopBar.h"
 
 using namespace bd::test::plugin_support;
@@ -24,12 +25,7 @@ using Catch::Matchers::WithinAbs;
 namespace
 {
     // Counts what the host sees of one parameter.
-    struct GestureLog final : juce::AudioProcessorParameter::Listener
-    {
-        int begins = 0, ends = 0, values = 0;
-        void parameterValueChanged (int, float) override { ++values; }
-        void parameterGestureChanged (int, bool starting) override { (starting ? begins : ends)++; }
-    };
+    using bd::test::ui_harness::GestureLog;
 
     struct Rig
     {
@@ -75,8 +71,7 @@ namespace
             int flags = juce::ModifierKeys::leftButtonModifier;
             if (shift)
                 flags |= juce::ModifierKeys::shiftModifier;
-            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys (flags), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                     &c, &c, t, downPos, t, clicks, dragged);
+            return bd::test::ui_harness::mouseEvent (c, p, downPos, dragged, juce::ModifierKeys (flags), clicks, t);
         }
         void down (juce::Point<float> p, int clicks = 1) { downPos = p; c.mouseDown (ev (p, false, clicks, false)); }
         void drag (juce::Point<float> p, bool shift = false) { c.mouseDrag (ev (p, shift, 1, true)); }
@@ -288,29 +283,49 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_icons_drag_mapping_filter_bipolar_zero_
     CHECK_THAT (r.get ("filterAmount"), WithinAbs (0.111, 0.002));
 }
 
-TEST_CASE_METHOD (PluginTestFixture, "ui_icons_drag_mapping_layer_hit_or_noise")
+TEST_CASE_METHOD (PluginTestFixture, "ui_icons_drag_layer_moves_the_three_mix_lanes_together")
 {
     Rig r;
     auto& l = r.bar.icon (Setting::layer);
 
-    // hitSource off: noiseLevel 0..3
-    CHECK (r.get ("hitSource") == 0.0);
-    dragIcon (l, 0.0f, -90.0f);   // 0.5 of 3
-    CHECK_THAT (r.get ("noiseLevel"), WithinAbs (1.5, 0.011));
-    CHECK_THAT (r.get ("hitLevel"), WithinAbs (0.4, 1e-6));
-    dragIcon (l, 0.0f, 400.0f);
-    CHECK (r.get ("noiseLevel") == 0.0);
+    // tick -8, sample -8, noise -6 by default: u is the height of the loudest (noise), all three move by the same dB
+    dragIcon (l, 0.0f, -30.0f);   // noise -6 -> -2.1, +3.9 dB
+    CHECK_THAT (r.get ("mixNoiseDb"), WithinAbs (-2.1, 1e-4));
+    CHECK_THAT (r.get ("mixHitDb"), WithinAbs (-4.1, 1e-4));
+    CHECK_THAT (r.get ("mixSampleDb"), WithinAbs (-4.1, 1e-4));
+    // the switches are not touched
+    CHECK (r.get ("mixHitOn") == 0.0);
+    CHECK (r.get ("mixSampleOn") == 0.0);
+    CHECK (r.get ("mixNoiseOn") == 0.0);
 
-    // hitSource click: hitLevel 0..1.5 (default 0.4)
-    r.set ("hitSource", 1.0);
-    dragIcon (l, 0.0f, -90.0f);   // (0.4 / 1.5 + 0.5) * 1.5
-    CHECK_THAT (r.get ("hitLevel"), WithinAbs (1.15, 0.011));
-    CHECK (r.get ("noiseLevel") == 0.0);
-    // sample is a hit source too
-    r.set ("hitSource", 2.0);
-    r.set ("hitLevel", 0.3);
-    dragIcon (l, 0.0f, -30.0f);
-    CHECK_THAT (r.get ("hitLevel"), WithinAbs (0.3 + 30.0 / 180.0 * 1.5, 0.011));
+    dragIcon (l, 0.0f, 400.0f);   // all the way down: all three at -60
+    CHECK (r.get ("mixNoiseDb") == -60.0);
+    CHECK (r.get ("mixHitDb") == -60.0);
+    CHECK (r.get ("mixSampleDb") == -60.0);
+    dragIcon (l, 0.0f, -90.0f);   // from -60 together: u 0.5
+    CHECK_THAT (r.get ("mixNoiseDb"), WithinAbs (-5.3, 1e-4));
+    CHECK_THAT (r.get ("mixHitDb"), WithinAbs (-5.3, 1e-4));
+}
+
+TEST_CASE_METHOD (PluginTestFixture, "ui_icons_drag_layer_keeps_the_balance_within_a_gesture")
+{
+    Rig r;
+    auto& l = r.bar.icon (Setting::layer);
+    r.set ("mixHitDb", -50.0);   // tick far below noise (-6) and sample (-8)
+    {
+        Pointer m (l);
+        m.down (centreOf (l));
+        m.dragBy (0.0f, 60.0f);   // -15.9 dB: tick stops at -60
+        CHECK (r.get ("mixHitDb") == -60.0);
+        CHECK_THAT (r.get ("mixNoiseDb"), WithinAbs (-21.9, 1e-4));
+        CHECK_THAT (r.get ("mixSampleDb"), WithinAbs (-23.9, 1e-4));
+        for (int i = 1; i <= 6; ++i)   // back up to where it began, in the same gesture
+            m.drag (centreOf (l) + juce::Point<float> (0.0f, 60.0f - 10.0f * static_cast<float> (i)));
+        m.up (centreOf (l), 1, true);
+    }
+    CHECK_THAT (r.get ("mixHitDb"), WithinAbs (-50.0, 1e-4));
+    CHECK_THAT (r.get ("mixNoiseDb"), WithinAbs (-6.0, 1e-4));
+    CHECK_THAT (r.get ("mixSampleDb"), WithinAbs (-8.0, 1e-4));
 }
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_icons_shift_makes_the_drag_a_fifth")
@@ -323,8 +338,9 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_icons_shift_makes_the_drag_a_fifth")
     CHECK_THAT (r.get ("wideAmount"), WithinAbs (100.0 / 180.0 * 0.2, 0.011));
     dragIcon (r.bar.icon (Setting::filter), 0.0f, -100.0f, true);
     CHECK_THAT (r.get ("filterAmount"), WithinAbs (100.0 / 360.0 * 2.0 * 0.2, 0.002));
-    dragIcon (r.bar.icon (Setting::layer), 0.0f, -100.0f, true);
-    CHECK_THAT (r.get ("noiseLevel"), WithinAbs (100.0 / 180.0 * 3.0 * 0.2, 0.011));
+    dragIcon (r.bar.icon (Setting::layer), 0.0f, -100.0f, true);   // noise -6 + u 100 / 180 * 0.2: +2.7 dB to all three
+    CHECK_THAT (r.get ("mixNoiseDb"), WithinAbs (-3.3, 1e-4));
+    CHECK_THAT (r.get ("mixHitDb"), WithinAbs (-5.3, 1e-4));
 }
 
 // ---------------------------------------------------------------------------------------------------- double-click
@@ -375,14 +391,17 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_icons_double_click_default_of_each_icon
     dbl (Setting::clip);
     CHECK_THAT (r.get ("outPush"), WithinAbs (0.8, 0.006));
 
-    // layer: the default of the parameter the drag would move
-    r.set ("noiseLevel", 1.2);
+    // layer: the three MIX lanes at their default dB, the switches as they were
+    r.set ("mixHitDb", -20.0);
+    r.set ("mixSampleDb", 3.0);
+    r.set ("mixNoiseDb", -40.0);
+    r.set ("mixNoiseOn", 1.0);
     dbl (Setting::layer);
-    CHECK (r.get ("noiseLevel") == 0.0);
-    r.set ("hitSource", 1.0);
-    r.set ("hitLevel", 0.9);
-    dbl (Setting::layer);
-    CHECK_THAT (r.get ("hitLevel"), WithinAbs (0.4, 0.006));
+    CHECK_THAT (r.get ("mixHitDb"), WithinAbs (-8.0, 1e-4));
+    CHECK_THAT (r.get ("mixSampleDb"), WithinAbs (-8.0, 1e-4));
+    CHECK_THAT (r.get ("mixNoiseDb"), WithinAbs (-6.0, 1e-4));
+    CHECK (r.get ("mixNoiseOn") == 1.0);
+    CHECK (r.get ("mixHitOn") == 0.0);
 }
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_icons_double_click_off_and_back_from_the_start")
@@ -497,9 +516,11 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_icons_escape_restores_every_axis")
     esc (Setting::clip, -100.0f);
     CHECK_THAT (r.get ("outPush"), WithinAbs (0.2, 0.006));
 
-    r.set ("noiseLevel", 0.6);
+    r.set ("mixNoiseDb", -20.0);
     esc (Setting::layer, -100.0f);
-    CHECK_THAT (r.get ("noiseLevel"), WithinAbs (0.6, 0.011));
+    CHECK_THAT (r.get ("mixNoiseDb"), WithinAbs (-20.0, 1e-4));
+    CHECK_THAT (r.get ("mixHitDb"), WithinAbs (-8.0, 1e-4));
+    CHECK_THAT (r.get ("mixSampleDb"), WithinAbs (-8.0, 1e-4));
     CHECK (r.panels.empty());
 }
 
@@ -554,8 +575,9 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_icons_arrow_keys_step_one_gesture_each"
     CHECK_THAT (r.get ("filterAmount"), WithinAbs (-0.05, 0.0006));
 
     auto& l = r.bar.icon (Setting::layer);
-    CHECK (l.keyPressed (up));
-    CHECK_THAT (r.get ("noiseLevel"), WithinAbs (0.15, 0.011));
+    CHECK (l.keyPressed (up));   // u 0.05 above noise -6: +1.3 dB to all three
+    CHECK_THAT (r.get ("mixNoiseDb"), WithinAbs (-4.7, 1e-4));
+    CHECK_THAT (r.get ("mixHitDb"), WithinAbs (-6.7, 1e-4));
 }
 
 // ---------------------------------------------------------------------------------------------------- PLAY
@@ -670,14 +692,17 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_icons_states_off_hover_on_open_dim")
     CHECK (r.bar.icon (Setting::wave).look().state == IconLook::on);
     CHECK (r.bar.icon (Setting::play).look().state == IconLook::on);
 
-    // layer: on with noise, or a hit source and a level
+    // layer: on when a MIX lane of tick, sample (with a file), noise sounds
     auto& layer = r.bar.icon (Setting::layer);
     CHECK (layer.look().state == IconLook::off);
-    r.set ("noiseLevel", 0.5);
+    r.set ("mixNoiseOn", 1.0);
     CHECK (layer.look().state == IconLook::on);
-    r.set ("noiseLevel", 0.0);
-    r.set ("hitSource", 1.0);
-    CHECK (layer.look().state == IconLook::on);   // hitLevel 0.4 by default
+    r.set ("mixNoiseDb", -60.0);
+    CHECK (layer.look().state == IconLook::off);
+    r.set ("mixSampleOn", 1.0);   // no file: silent
+    CHECK (layer.look().state == IconLook::off);
+    r.set ("mixHitOn", 1.0);
+    CHECK (layer.look().state == IconLook::on);
 }
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_icons_level_hairline_per_icon")
@@ -750,12 +775,19 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_icons_readout_strings")
     r.set ("glideNote", 7.0);
     CHECK (say (Setting::glide, 0.5) == "glide 1/8");
 
-    // layer says which parameter it moves
-    CHECK (say (Setting::layer, 0.4 / 3.0) == "noise 0.40");
-    r.set ("hitSource", 1.0);
-    CHECK (say (Setting::layer, 0.4 / 1.5) == "click 0.40");
-    r.set ("hitSource", 2.0);
-    CHECK (say (Setting::layer, 0.4 / 1.5) == "sample 0.40");
+    // layer says how far this gesture moved the three MIX lanes
+    {
+        auto a = makeAxis (Setting::layer, r.ctx, {});
+        a.begin();
+        a.setU (a.getU() + 30.0 / 180.0);   // noise -6 -> -2.1
+        CHECK (a.readout (a.getU()).toStdString() == "layers +3.9 dB");
+        a.setU (bd::plugin::ui::MixStrip::hFrac (-10.0));
+        CHECK (a.readout (a.getU()).toStdString() == "layers -4.0 dB");
+        a.setU (0.0);
+        CHECK (a.readout (a.getU()).toStdString() == "layers off");
+        a.cancel();
+    }
+    CHECK_THAT (r.get ("mixNoiseDb"), WithinAbs (-6.0, 1e-4));
 }
 
 // Step 4: the bar is the 4x2 grid (210 px high), so the plate of a first-row icon fits in the bar and lives there; a

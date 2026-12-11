@@ -18,7 +18,6 @@ namespace
     // part5h-below.html:6-7, 157-175.
     constexpr int kCellW = 89, kCellY = 22, kCellH = 82;
     constexpr int kRowY = 112, kRowH = 66, kBeforeW = 232, kNowGap = 240;
-    const juce::Colour kQuiet { 0xff444444 };   // '#444': empty cell text, 'same as now', the foot line
 
     juce::Colour playColour() { return colourOf (Hue::play); }
 
@@ -39,7 +38,8 @@ namespace
         g.drawText (s, r, al, false);
     }
 
-    // cellFrame of the mockup: a 1 px outline inside r, dashed 3/3 for an empty cell, an optional fill.
+    // cellFrame of the mockup: a 1 px outline inside r, dashed 3/3 for an empty cell, an optional fill. Not draw::dashedRect: that
+    // one is made of fillRect pieces, this one of drawDashedLine strokes (another raster); kept for pixel equality.
     void frameOf (juce::Graphics& g, juce::Rectangle<int> r, juce::Colour col, bool dash, juce::Colour bg)
     {
         if (! bg.isTransparent())
@@ -462,7 +462,7 @@ void SnapBlock::paintSlot (juce::Graphics& g, int i) const
 
     if (! c.used)
     {
-        const auto col = hov ? grey::t2 : kQuiet;
+        const auto col = hov ? grey::t2 : grey::axis;
         text (g, "+", x + w * 0.5f, y + h * 0.5f - 12.0f, col, juce::Justification::centred, 13.0f);
         text (g, "save now", x + w * 0.5f, y + h * 0.5f + 1.0f, col, juce::Justification::centred, 10.0f);
     }
@@ -499,7 +499,7 @@ void SnapBlock::paintBefore (juce::Graphics& g) const
     const float x = static_cast<float> (r.getX()), y = static_cast<float> (r.getY());
     const float w = static_cast<float> (r.getWidth()), h = static_cast<float> (r.getHeight());
     text (g, beforeName(), x + 6.0f, y + 9.0f, isHeld ? play : grey::t2, juce::Justification::centredLeft);
-    text (g, same_ ? "same as now" : "hold to hear", x + w - 6.0f, y + 9.0f, same_ ? kQuiet : grey::t3,
+    text (g, same_ ? "same as now" : "hold to hear", x + w - 6.0f, y + 9.0f, same_ ? grey::axis : grey::t3,
           juce::Justification::centredRight);
     if (b.view == nullptr)
     {
@@ -541,7 +541,7 @@ void SnapBlock::paint (juce::Graphics& g)
         paintSlot (g, i);
     paintBefore (g);
     paintNow (g);
-    text (g, "the stage shows what you hear; the grey line is your sound", kX0, 191.0f, kQuiet,
+    text (g, "the stage shows what you hear; the grey line is your sound", kX0, 191.0f, grey::axis,
           juce::Justification::centredLeft);
 }
 

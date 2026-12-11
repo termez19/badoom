@@ -18,7 +18,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
+#include "support/timing.h"
 #include "core/preset.h"
 #include "core/sound.h"
 #include "core/wave_view.h"
@@ -43,6 +45,7 @@ using bd::plugin::ui::kShakeMaxPx;
 using bd::plugin::ui::kSparkBandPx;
 using bd::plugin::ui::UiContext;
 using bd::plugin::ui::WaveLayer;
+using bd::test::ui_harness::UiEnv;
 
 namespace
 {
@@ -122,12 +125,8 @@ namespace
 
     double lengthOf (const bd::WaveView& v) { return v.playedEndMs > 0.0 ? v.playedEndMs : v.lenMs; }
 
-    struct Rig
+    struct Rig : UiEnv
     {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        UiContext ctx { *proc, anim, {}, {} };
         FxLayer fx { ctx };
 
         explicit Rig (std::uint32_t seed = 1)
@@ -207,19 +206,6 @@ namespace
             fx.setBounds (getLocalBounds());
         }
     };
-
-    double bestOf5 (const std::function<void()>& work)
-    {
-        double best = 1e9;
-        for (int i = 0; i < 5; ++i)
-        {
-            const auto t0 = std::chrono::steady_clock::now();
-            work();
-            const auto t1 = std::chrono::steady_clock::now();
-            best = std::min (best, std::chrono::duration<double, std::milli> (t1 - t0).count());
-        }
-        return best;
-    }
 }
 
 TEST_CASE ("ui_fx_style_table_is_the_mockup_table")
@@ -847,7 +833,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_fx_timing_of_a_stage_frame_with_420_par
         stage.paintEntireComponent (warm, false);   // builds the wave picture
     }
     int shift = 0;
-    const double frame = bestOf5 (
+    const double frame = bd::test::bestOf<5> (
         [&]
         {
             wave.setShake (static_cast<float> (shift % 5 - 2), static_cast<float> ((shift * 3) % 5 - 2));   // a new offset each frame
@@ -856,14 +842,14 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_fx_timing_of_a_stage_frame_with_420_par
             g.addTransform (juce::AffineTransform::scale (2.0f));
             stage.paintEntireComponent (g, false);
         });
-    const double fxOnly = bestOf5 (
+    const double fxOnly = bd::test::bestOf<5> (
         [&]
         {
             juce::Graphics g (target);
             g.addTransform (juce::AffineTransform::scale (2.0f));
             r.fx.paintAt (g, 2.0f);
         });
-    const double step = bestOf5 ([&] { r.anim.tickForTest (16.0); });
+    const double step = bd::test::bestOf<5> ([&] { r.anim.tickForTest (16.0); });
     std::printf ("ui_fx timing 1240x394 @2, %d particles, best of 5: stage frame (shaken wave + sparks) %.3f ms, sparks paint %.3f ms, "
                  "step (move, spawn, repaint rect) %.3f ms\n",
                  r.fx.dustCount(), frame, fxOnly, step);

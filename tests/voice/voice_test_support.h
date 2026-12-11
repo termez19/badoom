@@ -10,12 +10,24 @@
 #include <memory>
 #include <vector>
 
+#include "core/sound_spec.h"
 #include "core/take.h"
 #include "core/take_source.h"
 #include "core/voice/glide.h"
 #include "core/voice/voice_engine.h"
 
 namespace bd::test::voice {
+
+// Every knob of the master on (the take_cache_ and render_bits_ tests share it).
+inline void masterAllOn (SoundSpec& s)
+{
+    s.master.filter.amount = 0.3;
+    s.master.filter.res = 0.5;
+    s.master.filter.slope = 24;
+    s.master.wide.amount = 1;
+    s.master.out.push = 0.8;
+    s.master.out.mode = bd::master::MasterSettings::Mode::both;
+}
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kBufSr = 48000.0;

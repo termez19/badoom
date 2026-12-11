@@ -11,6 +11,9 @@
 #include <vector>
 
 #include "support/golden.h"
+#include "support/tempdir.h"
+
+using bd::test::TempDir;
 
 namespace golden = bd::test::golden;
 namespace fs = std::filesystem;
@@ -36,27 +39,6 @@ public:
 private:
     bool had_ = false;
     std::string old_;
-};
-
-// A fresh temp directory removed at the end of the scope.
-class TempDir {
-public:
-    TempDir() {
-        static int counter = 0;
-        path_ = fs::temp_directory_path() / ("zz_harness_test_" + std::to_string(std::rand()) + "_" +
-                                              std::to_string(counter++));
-        fs::create_directories(path_);
-    }
-    ~TempDir() {
-        std::error_code ec;
-        fs::remove_all(path_, ec);
-    }
-    TempDir(const TempDir&) = delete;
-    TempDir& operator=(const TempDir&) = delete;
-    const fs::path& path() const { return path_; }
-
-private:
-    fs::path path_;
 };
 
 // A reference signal and a copy with a constant offset (maxAbs = offset) and a given residual.

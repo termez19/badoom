@@ -294,10 +294,8 @@ struct StageRig
 
     juce::MouseEvent ev (juce::Point<float> p, juce::Point<float> down, bool pressed, bool dragged)
     {
-        const auto t = juce::Time::getCurrentTime();
-        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p,
-                                 juce::ModifierKeys (pressed ? juce::ModifierKeys::leftButtonModifier : 0), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-                                 &ed, &ed, t, down, t, 1, dragged);
+        return bd::test::ui_harness::mouseEvent (ed, p, down, dragged,
+                                                 juce::ModifierKeys (pressed ? juce::ModifierKeys::leftButtonModifier : 0));
     }
     // Press at `at`, move by (dx, dy) in n steps, `beforeUp` sees the state with the button still down, then let go.
     template <typename Check>

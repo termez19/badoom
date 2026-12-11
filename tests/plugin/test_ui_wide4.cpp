@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/ui/Animator.h"
 #include "plugin/ui/PanelWide.h"
@@ -15,45 +16,13 @@
 using namespace bd::test::plugin_support;
 using namespace bd::plugin::ui;
 using Catch::Approx;
-
-namespace
-{
-    struct Env
-    {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        int begins = 0, ends = 0;
-        UiContext ctx { *proc, anim, [this] { ++begins; }, [this] { ++ends; } };
-
-        double plain (const char* id) const
-        {
-            auto* p = proc->apvts.getParameter (id);
-            return static_cast<double> (p->convertFrom0to1 (p->getValue()));
-        }
-        void set (const char* id, double v) { setPlain (*proc, id, v); }
-    };
-
-    struct GestureCount final : juce::AudioProcessorParameter::Listener
-    {
-        int begins = 0, ends = 0;
-        void parameterValueChanged (int, float) override {}
-        void parameterGestureChanged (int, bool starting) override { ++(starting ? begins : ends); }
-    };
-
-    struct Watch
-    {
-        Watch (Env& e, const char* id) : param (e.proc->apvts.getParameter (id)) { param->addListener (&count); }
-        ~Watch() { param->removeListener (&count); }
-        juce::RangedAudioParameter* param;
-        GestureCount count;
-    };
-}
+using bd::test::ui_harness::UiEnv;
+using bd::test::ui_harness::Watch;
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_wide4_xy_point_sets_two_parameters_in_one_step")
 {
     using W = PanelWide;
-    Env env;
+    UiEnv env;
     PanelWide p (env.ctx);
     env.set ("wideAmount", 0.5);
     env.set ("wideXover", 1500);
@@ -124,7 +93,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_wide4_xy_point_sets_two_parameters_in_o
 TEST_CASE_METHOD (PluginTestFixture, "ui_wide4_edges_drag_the_width_anywhere")
 {
     using W = PanelWide;
-    Env env;
+    UiEnv env;
     PanelWide p (env.ctx);
     env.set ("wideAmount", 0.5);
     env.set ("wideXover", 1500);
@@ -181,7 +150,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_wide4_edges_drag_the_width_anywhere")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_wide4_double_click_resets_both_values_in_one_step")
 {
-    Env env;
+    UiEnv env;
     PanelWide p (env.ctx);
     env.set ("wideAmount", 0.7);
     env.set ("wideXover", 4000);
@@ -198,7 +167,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_wide4_double_click_resets_both_values_i
 TEST_CASE_METHOD (PluginTestFixture, "ui_wide4_fits_the_slot_and_every_handle_stays_on_the_picture")
 {
     using W = PanelWide;
-    Env env;
+    UiEnv env;
     PanelWide p (env.ctx);
     CHECK (p.contentBounds().getWidth() == 382);
     CHECK (p.contentBounds().getHeight() <= 380);

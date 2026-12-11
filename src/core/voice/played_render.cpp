@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/dsp/curves.h"
+#include "core/jsmath.h"
 #include "core/take_source.h"
 #include "core/voice/voice_engine.h"
 
@@ -13,7 +14,7 @@ namespace {
 
 constexpr double kSp = 48.0;          // samples per ms
 constexpr int kBlock = 512;
-constexpr int64_t kMaxSamples = 30 * 48000;   // a safety stop: no picture is longer than 30 s
+constexpr int64_t kMaxSamples = 30 * static_cast<int64_t>(kEngineSr);   // a safety stop: no picture is longer than 30 s
 
 // Only this take, for the root semi; anything else is not there (nullptr).
 class OneTake final : public TakeSource {
@@ -42,15 +43,8 @@ double sustainLevelOf(const SoundSpec& spec, double thMs) {
     double g;
     if (spec.ampHold >= 1 && static_cast<std::size_t>(spec.ampHold) < n) {
         g = a[static_cast<std::size_t>(spec.ampHold)].v;
-    } else if (thMs <= a[0].t) {
-        g = a[0].v;
-    } else if (thMs >= a[n - 1].t) {
-        g = a[n - 1].v;
     } else {
-        std::size_t s = 0;
-        while (s < n - 2 && thMs >= a[s + 1].t) s++;
-        const double d = a[s + 1].t - a[s].t, x = d > 0 ? (thMs - a[s].t) / d : 1.0;
-        g = a[s].v + (a[s + 1].v - a[s].v) * dsp::curveY(x, a[s].c);
+        g = dsp::evalRaw(a, false, thMs);
     }
     return std::min(1.0, std::max(0.0, g));
 }
@@ -90,7 +84,7 @@ std::shared_ptr<const NoteTake> copyTake(const NoteTake& t) {
 Played renderPlayed(const NoteTake& take, const PlayedOpts& opts) {
     OneTake src(take);
     VoiceEngine engine;
-    engine.prepare(48000.0, kBlock);
+    engine.prepare(kEngineSr, kBlock);
     engine.setSource(&src);
     engine.setGlide(GlideMode::off, 0.0);
     engine.setPlayStyle(opts.style);

@@ -5,18 +5,12 @@
 
 #include "core/json.h"
 #include "core/sound_spec.h"
+#include "support/spec_helpers.h"
+
+using bd::test::specFrom;
 
 using Catch::Matchers::WithinAbs;
 using bd::master::MasterSettings;
-
-namespace {
-bd::SoundSpec specFrom(const char* text) {
-    std::string err;
-    bd::json::Value v = bd::json::parse(text, err);
-    REQUIRE(err.empty());
-    return bd::fromJson(v);
-}
-}  // namespace
 
 TEST_CASE("spec_master_defaults", "[spec_master]") {
     const bd::SoundSpec s = bd::legacy808();

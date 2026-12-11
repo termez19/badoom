@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/ui/Animator.h"
@@ -18,23 +19,13 @@
 using namespace bd::test::plugin_support;
 using namespace bd::plugin::ui;
 using Catch::Approx;
+using bd::test::ui_harness::UiEnv;
+using bd::test::ui_harness::Watch;
 
 namespace
 {
-    struct Env
+    struct Env : UiEnv
     {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        int begins = 0, ends = 0;
-        UiContext ctx { *proc, anim, [this] { ++begins; }, [this] { ++ends; } };
-
-        double plain (const char* id) const
-        {
-            auto* p = proc->apvts.getParameter (id);
-            return static_cast<double> (p->convertFrom0to1 (p->getValue()));
-        }
-        void set (const char* id, double v) { setPlain (*proc, id, v); }
         void flat()   // a plain bp noise, flat sweep, short, the noise lane on
         {
             set ("noiseType", 1);
@@ -48,21 +39,6 @@ namespace
             set ("noiseLen", 0);
             set ("mixNoiseOn", 1);
         }
-    };
-
-    struct GestureCount final : juce::AudioProcessorParameter::Listener
-    {
-        int begins = 0, ends = 0;
-        void parameterValueChanged (int, float) override {}
-        void parameterGestureChanged (int, bool starting) override { ++(starting ? begins : ends); }
-    };
-
-    struct Watch
-    {
-        Watch (Env& e, const char* id) : param (e.proc->apvts.getParameter (id)) { param->addListener (&count); }
-        ~Watch() { param->removeListener (&count); }
-        juce::RangedAudioParameter* param;
-        GestureCount count;
     };
 
     const PicHandle* find (const std::vector<PicHandle>& hs, int id)

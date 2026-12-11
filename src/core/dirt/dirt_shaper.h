@@ -10,11 +10,12 @@
 #include <vector>
 
 #include "core/dirt_params.h"
+#include "core/jsval.h"
 
 namespace bd::dirt {
 
 // dirt.js:24 clamp: NaN passes through as in the JS.
-inline double clamp(double v, double lo, double hi) noexcept { return v < lo ? lo : v > hi ? hi : v; }
+using jsval::clamp;
 // dirt.js:27
 inline double smooth(double x) noexcept {
     x = clamp(x, 0, 1);

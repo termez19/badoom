@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "core/json.h"
@@ -142,5 +143,18 @@ KickParams normalize(const json::Value& raw);
 
 // Same keys and order as the JS normalized object (click.captured is null unless the source is captured: then {sr: srcSr, b64}). Numbers are plain doubles.
 json::Value toJson(const KickParams& p);
+
+// The shared tail of the dot cleaning (KickParams and SoundSpec): stable sort by t, cut to 8 dots, first dot at t = 0.
+// The bool of each pair is the "hold" flag; it travels with its dot. holdOut (optional): the index of the first dot with the flag
+// that is not the first dot, after the cut, or -1. tmp must not be empty.
+std::vector<Dot> finishDots(std::vector<std::pair<Dot, bool>> tmp, int* holdOut = nullptr);
+
+// The dots of a raw array (at least 2 items): each t clamped to 0..tMax, v (JSON key) to lo..hi, c to -1..1, then finishDots.
+// readHold: also read "hold": true of each item (SoundSpec amp), else the flags are false.
+std::vector<Dot> readDots(const json::Value& arr, std::string_view key, double lo, double hi, double tMax, bool readHold,
+                          int* holdOut = nullptr);
+
+// [{t, <key>, c}] in the JSON order; hold >= 0 adds "hold": true to that dot.
+json::Value dotsJson(const std::vector<Dot>& dots, const char* key, int hold = -1);
 
 }  // namespace bd

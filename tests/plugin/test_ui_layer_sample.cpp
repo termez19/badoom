@@ -13,6 +13,7 @@
 
 #include "PluginTestSupport.h"
 #include "UiTestSupport.h"
+#include "support/wav_build.h"
 #include "core/sample.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/ui/Animator.h"
@@ -27,14 +28,7 @@ using Catch::Approx;
 
 namespace
 {
-    struct Env
-    {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        int begins = 0, ends = 0;
-        UiContext ctx { *proc, anim, [this] { ++begins; }, [this] { ++ends; } };
-    };
+    using Env = bd::test::ui_harness::UiEnv;
 
     std::shared_ptr<const bd::LayerSample> testSample()
     {
@@ -44,59 +38,14 @@ namespace
         return bd::makeSample (48000, bd::f32ToB64 (pcm), "zz-knock.wav", bd::kMaxSampleFrames);
     }
 
-    std::string wavBytes (int sr = 48000, int frames = 4800)
-    {
-        std::string b;
-        auto u32 = [&b] (std::uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back (static_cast<char> ((v >> (8 * i)) & 0xff)); };
-        auto u16 = [&b] (std::uint16_t v) { for (int i = 0; i < 2; ++i) b.push_back (static_cast<char> ((v >> (8 * i)) & 0xff)); };
-        b += "RIFF";
-        u32 (static_cast<std::uint32_t> (36 + frames * 2));
-        b += "WAVEfmt ";
-        u32 (16);
-        u16 (1);
-        u16 (1);
-        u32 (static_cast<std::uint32_t> (sr));
-        u32 (static_cast<std::uint32_t> (sr * 2));
-        u16 (2);
-        u16 (16);
-        b += "data";
-        u32 (static_cast<std::uint32_t> (frames * 2));
-        for (int i = 0; i < frames; ++i)
-        {
-            const double v = std::sin (0.2 * i) * std::exp (-i / 800.0) * 20000.0;
-            u16 (static_cast<std::uint16_t> (static_cast<std::int16_t> (v)));
-        }
-        return b;
-    }
+    using bd::test::wavBytes;
 
-    struct TempFile
+    struct TempFile : bd::test::ui_harness::TempFile
     {
-        juce::File dir, file;
-        TempFile (const juce::String& name, const std::string& bytes)
-        {
-            dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                      .getChildFile ("zz_W6B_" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()));
-            dir.createDirectory();
-            file = dir.getChildFile (name);
-            file.replaceWithData (bytes.data(), bytes.size());
-        }
-        ~TempFile() { dir.deleteRecursively(); }
+        TempFile (const juce::String& name, const std::string& bytes) : bd::test::ui_harness::TempFile ("zz_W6B_", name, bytes) {}
     };
 
-    struct Queue
-    {
-        std::mutex m;
-        std::vector<std::function<void()>> items;
-        void push (std::function<void()> f) { std::lock_guard<std::mutex> l (m); items.push_back (std::move (f)); }
-        int runAll()
-        {
-            std::vector<std::function<void()>> now;
-            { std::lock_guard<std::mutex> l (m); now.swap (items); }
-            for (auto& f : now)
-                f();
-            return static_cast<int> (now.size());
-        }
-    };
+    using bd::test::ui_harness::Queue;
 
     // A handle of a canvas by id (the provider is asked fresh).
     PicHandle handleOf (PicCanvas& c, int id)

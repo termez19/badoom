@@ -10,20 +10,14 @@
 #include "core/json.h"
 #include "core/release_curve.h"
 #include "core/sound_spec.h"
+#include "support/spec_helpers.h"
+
+using bd::test::parseOk;
+using bd::test::specText;
 
 using bd::RelPt;
 
 namespace {
-
-bd::json::Value P(const std::string& text) {
-    std::string err;
-    bd::json::Value v = bd::json::parse(text, err);
-    INFO(err);
-    REQUIRE(err.empty());
-    return v;
-}
-
-std::string write(const bd::SoundSpec& s) { return bd::json::write(bd::toJson(s)); }
 
 // the largest |before - after| of relK over 200 places in u (and the two ends)
 double lineMove(double c0a, const std::vector<RelPt>& a, double c0b, const std::vector<RelPt>& b) {
@@ -207,16 +201,16 @@ TEST_CASE("release_curve_normalize", "[release_curve]") {
 TEST_CASE("release_curve_spec_json", "[release_curve]") {
     SECTION("no points: the release prints as before, byte for byte") {
         bd::SoundSpec s = bd::factory808();
-        const std::string text = write(s);
+        const std::string text = specText(s);
         CHECK(text.find("\"pts\"") == std::string::npos);
         // the same text through a trip, and with points added and taken away again
-        CHECK(write(bd::fromJson(P(text))) == text);
+        CHECK(specText(bd::fromJson(parseOk(text))) == text);
         bd::SoundSpec t = s;
         REQUIRE(bd::relInsert(t.release.pts, t.release.c, 0.5) == 0);
         REQUIRE(bd::relRemove(t.release.pts, t.release.c, 0));
-        CHECK(write(t) == text);
+        CHECK(specText(t) == text);
         bd::SoundSpec l = bd::legacy808();
-        const std::string lt = write(l);
+        const std::string lt = specText(l);
         CHECK(lt.find("\"pts\"") == std::string::npos);
         CHECK(lt.find(R"("release":{"mode":"curve","ms":100,"c":-0.3})") != std::string::npos);
     }
@@ -227,21 +221,21 @@ TEST_CASE("release_curve_spec_json", "[release_curve]") {
         REQUIRE(bd::relInsert(s.release.pts, s.release.c, 0.4) == 0);
         REQUIRE(bd::relInsert(s.release.pts, s.release.c, 0.75) == 1);
         s.release.pts[1].k = 0.123;
-        const std::string text = write(s);
+        const std::string text = specText(s);
         CHECK(text.find("\"pts\":[[0.4,") != std::string::npos);
-        const bd::SoundSpec back = bd::fromJson(P(text));
+        const bd::SoundSpec back = bd::fromJson(parseOk(text));
         CHECK(back.release == s.release);
-        CHECK(write(back) == text);
+        CHECK(specText(back) == text);
     }
     SECTION("bad points from outside are cleaned") {
-        const bd::SoundSpec s = bd::fromJson(P(
+        const bd::SoundSpec s = bd::fromJson(parseOk(
             R"({"release":{"mode":"time","ms":200,"c":0.2,"pts":[[0.5,0.4],[0.52,0.3,0],"x",[0.8,"y",0],[0.9,2,-5],[1]]}})"));
         REQUIRE(s.release.pts.size() == 2);
         CHECK(s.release.pts[0] == RelPt{0.5, 0.4, 0.0});
         CHECK(s.release.pts[1] == RelPt{0.9, 1.0, -1.0});
         CHECK(s.release.c == 0.2);
         CHECK(s.release.ms == 200);
-        const bd::SoundSpec e = bd::fromJson(P(R"({"release":{"mode":"time","ms":200,"c":0.2,"pts":5}})"));
+        const bd::SoundSpec e = bd::fromJson(parseOk(R"({"release":{"mode":"time","ms":200,"c":0.2,"pts":5}})"));
         CHECK(e.release.pts.empty());
     }
 }

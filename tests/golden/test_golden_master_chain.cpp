@@ -19,6 +19,7 @@
 #include "core/master/master_limit.h"
 #include "core/master/master_settings.h"
 #include "support/golden.h"
+#include "support/timing.h"
 
 namespace golden = bd::test::golden;
 namespace json = bd::json;
@@ -282,7 +283,7 @@ TEST_CASE ("golden_master_chain_timing", "[golden_master_chain]")
         for (int i = 0; i < 3; ++i) {
             const auto t0 = std::chrono::steady_clock::now();
             const master::Result r = master::processEx (in.data(), in.size(), run.s, ctx);
-            const double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+            const double ms = bd::test::msSince (t0);
             best = std::min (best, ms);
             REQUIRE (! r.left.empty());
         }

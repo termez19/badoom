@@ -17,9 +17,9 @@ namespace bd {
 
 namespace {
 
-constexpr double kSR = 48000.0;                  // kick.js:16
-constexpr double kPi = 3.141592653589793;        // Math.PI
-constexpr double kTwoPi = kPi * 2;               // kick.js:17
+constexpr double kSR = kEngineSr;                // kick.js:16
+using jsm::kPi;
+using jsm::kTwoPi;
 
 int waveIndex(Wave w) {
     switch (w) {

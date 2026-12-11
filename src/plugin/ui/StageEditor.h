@@ -212,6 +212,17 @@ private:
     std::optional<juce::Point<float>> anchorOf (const Over&) const;
     Over current() const;   // the thing in the hand while dragging, else under it
     juce::Rectangle<float> plateBox (const Plate&) const;
+    // The wrapped rows and their widths of a plate, kept while the plate is the same (the font is always plateFont()).
+    struct PlateLayout
+    {
+        Plate key;
+        std::vector<std::string> rows;   // the lines after the wrap, in the order they are drawn
+        std::vector<float> widths;       // the width of each row
+        float headW = 0.0f, hintW = 0.0f;
+        float w = 0.0f;                  // the widest text, without the padding
+        int count = 0;                   // heading + rows + hint
+    };
+    const PlateLayout& layoutOf (const Plate&) const;
     juce::Rectangle<int> guideRect (double t) const;
     std::optional<double> activeDotT() const;
 
@@ -262,6 +273,7 @@ private:
     int limitWhich_ = -1, limitSide_ = 0;
     juce::Rectangle<int> plateOld_;
     Plate plateTextOld_;
+    mutable PlateLayout layout_;
     std::optional<double> guideOld_;
     bool qHotOld_ = false;
 

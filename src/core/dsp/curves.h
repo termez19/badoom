@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstddef>
+
+#include "core/jsmath.h"
+
 // Curve and pitch helpers: literal port of ref/js/kick.js:16-35 and 216-247.
 // Curve points are plain arrays (no dependency on the parameter struct):
 //   T[] time in SECONDS (kick.js: q.t / 1000), V[] value (already ln() for a log-domain curve), C[] segment curvature.
@@ -15,6 +19,28 @@ double hzToMidi (double f) noexcept;
 
 // kick.js:216-220  segment shape: x in 0..1, c in -1..1 (0 straight)
 double curveY (double x, double c) noexcept;
+
+// synth-dirt.html:262-269 (ref/js/takes.js evalRaw): the value of a piecewise curve at t. Pts is any random-access list of
+// points with .t, .v, .c (bd::Dot, the same ms unit as t); at least 2 points. logDomain: interpolate ln(v) (pitch), else v (amp).
+// A template so that dsp stays free of the parameter structs.
+template <class Pts>
+double evalRaw (const Pts& pts, bool logDomain, double t) noexcept
+{
+    const std::size_t n = pts.size();
+    if (t <= pts[0].t)
+        return pts[0].v;
+    if (t >= pts[n - 1].t)
+        return pts[n - 1].v;
+    std::size_t s = 0;
+    while (s < n - 2 && t >= pts[s + 1].t)
+        ++s;
+    const auto& a = pts[s];
+    const auto& b = pts[s + 1];
+    const double d = b.t - a.t;
+    const double x = d > 0 ? (t - a.t) / d : 1;
+    const double y = curveY (x, a.c);
+    return logDomain ? jsm::exp (jsm::log (a.v) + (jsm::log (b.v) - jsm::log (a.v)) * y) : a.v + (b.v - a.v) * y;
+}
 
 // What kick.js:222-234 reads from the params: p.body.pitch[last].f and p.body.tune.*.
 struct TuneInfo

@@ -58,6 +58,12 @@ Result compare(const std::vector<float>& ref, const std::vector<float>& got, Tie
 Result compare(const double* ref, const double* got, std::size_t n, Tier tier);
 Result compare(const std::vector<double>& ref, const std::vector<double>& got, Tier tier);
 
+// Tier of a manifest case: "D" -> D, anything else -> K (take cases).
+Tier tierOf(const json::Value& c);
+
+// The case with "id" == id in cs, or nullptr.
+const json::Value* findCase(const std::vector<json::Value>& cs, const std::string& id);
+
 bool relEq(double a, double b, double rel);
 
 // "id maxAbs residualDb" (maxAbs and residualDb printed with %.3e / %.2f).

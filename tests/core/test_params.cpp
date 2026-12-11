@@ -11,19 +11,14 @@
 #include "core/jsmath.h"
 #include "core/kick_params.h"
 #include "core/sound_spec.h"
+#include "support/spec_helpers.h"
+
+using bd::test::parseOk;
 
 namespace {
 
-bd::json::Value J(const std::string& text) {
-    std::string err;
-    bd::json::Value v = bd::json::parse(text, err);
-    INFO(err);
-    REQUIRE(err.empty());
-    return v;
-}
-
-bd::KickParams K(const std::string& text) { return bd::normalize(J(text)); }
-bd::dirt::DirtParams D(const std::string& text) { return bd::dirt::normalize(J(text)); }
+bd::KickParams K(const std::string& text) { return bd::normalize(parseOk(text)); }
+bd::dirt::DirtParams D(const std::string& text) { return bd::dirt::normalize(parseOk(text)); }
 
 }  // namespace
 
@@ -441,7 +436,7 @@ TEST_CASE("params_sound_spec_roundtrip_byte_identical", "[params]") {
     // factory808 writes exactly the canonical text
     REQUIRE(bd::json::write(bd::toJson(bd::factory808())) == kFactoryText);
     // read -> write is byte identical
-    const bd::SoundSpec s = bd::fromJson(J(kFactoryText));
+    const bd::SoundSpec s = bd::fromJson(parseOk(kFactoryText));
     REQUIRE(bd::json::write(bd::toJson(s)) == kFactoryText);
 
     // a spec with every setting off the default, fine overrides and trigger style
@@ -453,7 +448,7 @@ TEST_CASE("params_sound_spec_roundtrip_byte_identical", "[params]") {
         R"("length":900,"wave":"saw","sub":{"on":false,"db":-12.5,"octave":-2},)"
         R"("dirt":{"amount":0.6,"character":"damn","fine":{"tone":0.4,"bite":0.6,"bias":0.1,"breakup":0.2,"sub":0.5}},)"
         R"("glide":{"mode":"always","ms":250,"sync":false,"note":"1/16"},"master":{"filter":{"amount":-0.5,"slope":24,"res":0.3,"keepSub":true},"wide":{"amount":0.7,"xover":3000,"monoCheck":true},"out":{"push":0.4,"mode":"both","knee":0.2,"release":120,"ceiling":-1}},"outDb":-3.5,"playStyle":"trigger"})";
-    const bd::SoundSpec o = bd::fromJson(J(other));
+    const bd::SoundSpec o = bd::fromJson(parseOk(other));
     REQUIRE(o.wave == bd::Wave::Saw);
     REQUIRE_FALSE(o.sub.on);
     REQUIRE(o.sub.octave == -2);
@@ -471,8 +466,8 @@ TEST_CASE("params_sound_spec_roundtrip_byte_identical", "[params]") {
         R"("layer":{"noise":{"level":0,"type":"bp","freq":3000,"freqEnd":3000,"sweep":30,"q":0.8,"attack":0.5,"hold":0,"decay":40},"hit":{"source":"off","level":0.4,"offset":0,"hp":20,"follow":false,"click":{"noise":0.5,"blip":0.5,"decay":6,"tone":4000,"pitch":1500},"sample":null}},)"
         R"("length":300,"wave":"triangle","sub":{"on":true,"db":-6,"octave":-1},)"
         R"("dirt":{"amount":1,"character":"ember","fine":{"bite":0.9}},"glide":{"mode":"off","ms":0,"sync":false,"note":"1/16"},"master":{"filter":{"amount":0,"slope":12,"res":0,"keepSub":false},"wide":{"amount":0,"xover":1500,"monoCheck":false},"out":{"push":0,"mode":"limit","knee":0.35,"release":60,"ceiling":-0.3}},"outDb":6,"playStyle":"note"})";
-    REQUIRE(bd::json::write(bd::toJson(bd::fromJson(J(partial)))) == partial);
-    const bd::SoundSpec e = bd::fromJson(J(R"({"dirt":{"fine":{}}})"));
+    REQUIRE(bd::json::write(bd::toJson(bd::fromJson(parseOk(partial)))) == partial);
+    const bd::SoundSpec e = bd::fromJson(parseOk(R"({"dirt":{"fine":{}}})"));
     REQUIRE(e.dirt.fine.has_value());
     REQUIRE(bd::json::write(bd::toJson(e)).find(R"("fine":{})") != std::string::npos);
 
@@ -487,11 +482,11 @@ TEST_CASE("params_sound_spec_roundtrip_byte_identical", "[params]") {
 TEST_CASE("params_sound_spec_tolerant_input", "[params]") {
     const bd::SoundSpec f = bd::legacy808();
     // not an object, empty object: the factory
-    REQUIRE(bd::json::write(bd::toJson(bd::fromJson(J("null")))) == kLegacyText);
-    REQUIRE(bd::json::write(bd::toJson(bd::fromJson(J("{}")))) == kLegacyText);
-    REQUIRE(bd::json::write(bd::toJson(bd::fromJson(J(R"({"version":1,"pitch":[],"amp":[{"t":1}]})")))) == kLegacyText);
+    REQUIRE(bd::json::write(bd::toJson(bd::fromJson(parseOk("null")))) == kLegacyText);
+    REQUIRE(bd::json::write(bd::toJson(bd::fromJson(parseOk("{}")))) == kLegacyText);
+    REQUIRE(bd::json::write(bd::toJson(bd::fromJson(parseOk(R"({"version":1,"pitch":[],"amp":[{"t":1}]})")))) == kLegacyText);
     // ranges
-    const bd::SoundSpec r = bd::fromJson(J(R"({"length":99999,"sub":{"db":-99,"octave":-7},"dirt":{"amount":5,"character":"x",
+    const bd::SoundSpec r = bd::fromJson(parseOk(R"({"length":99999,"sub":{"db":-99,"octave":-7},"dirt":{"amount":5,"character":"x",
         "fine":{"tone":-9,"bite":9,"bias":"x","breakup":null}},"glide":{"mode":"x","ms":9999},"outDb":99,"wave":"x","playStyle":"x"})"));
     REQUIRE(r.length == 3000);
     REQUIRE(r.sub.db == -36);
@@ -507,10 +502,10 @@ TEST_CASE("params_sound_spec_tolerant_input", "[params]") {
     REQUIRE(r.outDb == 6);
     REQUIRE(r.wave == bd::Wave::Sine);
     REQUIRE(r.playStyle == bd::PlayStyle::note);
-    REQUIRE(bd::fromJson(J(R"({"length":1})")).length == 30);
-    REQUIRE(bd::fromJson(J(R"({"outDb":-99})")).outDb == -24);
+    REQUIRE(bd::fromJson(parseOk(R"({"length":1})")).length == 30);
+    REQUIRE(bd::fromJson(parseOk(R"({"outDb":-99})")).outDb == -24);
     // dots: sorted, first t = 0, ranges, at most 8
-    const bd::SoundSpec d = bd::fromJson(J(R"({"pitch":[{"t":500,"f":1,"c":3},{"t":100,"f":99999}],
+    const bd::SoundSpec d = bd::fromJson(parseOk(R"({"pitch":[{"t":500,"f":1,"c":3},{"t":100,"f":99999}],
         "amp":[{"t":50,"g":2},{"t":10,"g":-1},{"t":9999,"g":0.5}]})"));
     REQUIRE(d.pitch[0] == bd::Dot{0, 5000, 0});
     REQUIRE(d.pitch[1] == bd::Dot{500, 20, 1});

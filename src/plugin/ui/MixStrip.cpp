@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <vector>
 
+#include "plugin/ui/DrawUtil.h"
 #include "plugin/ui/HandleArt.h"
 #include "plugin/ui/Theme.h"
+#include "plugin/ui/UiNum.h"
 
 namespace bd::plugin::ui
 {
@@ -26,17 +28,6 @@ namespace
         "M1 3C7 3 8 11 13 11S19 3 25 3",
     };
 
-    const juce::Path& glyphPath (int lane)
-    {
-        static const std::array<juce::Path, MixStrip::kLanes> paths = [] {
-            std::array<juce::Path, MixStrip::kLanes> p;
-            for (int i = 0; i < MixStrip::kLanes; ++i)
-                p[static_cast<std::size_t> (i)] = juce::Drawable::parseSVGPath (kGlyph[i]);
-            return p;
-        }();
-        return paths[static_cast<std::size_t> (lane)];
-    }
-
     juce::String fmtDb (double db)
     {
         if (db <= -60.0)
@@ -44,15 +35,8 @@ namespace
         return (db > 0.0 ? "+" : "") + juce::String (db, 1);
     }
 
+    // std::round (half away from zero), not num::round1 (jsRound, half up): newDb and db + delta can be negative, where they differ.
     double round1 (double v) noexcept { return std::round (v * 10.0) / 10.0; }
-
-    // A dotted horizontal line at y (a 1 px line made of dashes; part7 setLineDash [2,4] and so on).
-    void dotted (juce::Graphics& g, float x0, float x1, float y, float on, float off)
-    {
-        const float yy = std::floor (y);
-        for (float x = x0; x < x1; x += on + off)
-            g.fillRect (x, yy, std::min (on, x1 - x), 1.0f);
-    }
 
     // The body and the two edge ribbons of a lane wave, made as one native image and blitted (the same shape as two path fills,
     // which cost over 0.9 ms of the 1 ms of C15 in the CoreGraphics rasteriser): column coverage, 4 samples across a physical
@@ -132,17 +116,6 @@ namespace
         }
         g.setOpacity (1.0f);   // the image carries its own alpha; the opacity of the current fill would scale it
         g.drawImageTransformed (img, juce::AffineTransform::scale (1.0f / s).translated (static_cast<float> (cx0) / s, static_cast<float> (py0) / s), false);
-    }
-
-    void dashedRect (juce::Graphics& g, juce::Rectangle<float> r, float on, float off)
-    {
-        dotted (g, r.getX(), r.getRight(), r.getY(), on, off);
-        dotted (g, r.getX(), r.getRight(), r.getBottom() - 1.0f, on, off);
-        for (float y = r.getY(); y < r.getBottom(); y += on + off)
-        {
-            g.fillRect (r.getX(), y, 1.0f, std::min (on, r.getBottom() - y));
-            g.fillRect (r.getRight() - 1.0f, y, 1.0f, std::min (on, r.getBottom() - y));
-        }
     }
 }
 
@@ -358,16 +331,13 @@ void MixStrip::paintPlate (juce::Graphics& g)
     g.drawText (plateText (hot_, drag_.active), r.withTrimmedLeft (6), juce::Justification::centredLeft, false);
 }
 
-void MixStrip::paintLane (juce::Graphics& g, int lane)
+// The background of a lane (hover, separator) and its glyph with the name.
+void MixStrip::paintLaneHead (juce::Graphics& g, int lane)
 {
-    const auto k = static_cast<std::size_t> (lane);
     const float top = static_cast<float> (kHeader + lane * kLaneH), H = static_cast<float> (kLaneH), mid = top + H * 0.5f;
-    const float half = (H - 12.0f) * 0.5f;
     const bool hov = hot_ == lane, dragging = drag_.active && drag_.lane == lane;
     const bool on = isOn (lane);
-    const double dB = db (lane);
     const auto col = laneColour (lane);
-    const float wx = static_cast<float> (kWaveX), ww = static_cast<float> (kWaveW);
 
     if (hov || dragging)
     {
@@ -385,7 +355,7 @@ void MixStrip::paintLane (juce::Graphics& g, int lane)
         const float gx = 24.0f, gy = mid - 8.0f;
         const auto t = juce::AffineTransform::scale (28.0f / 26.0f, 15.0f / 14.0f).translated (gx - 14.0f, gy - 7.5f);
         const auto gc = on ? col : grey::t3;
-        juce::Path p (glyphPath (lane));
+        juce::Path p (draw::cachedSvgPath (kGlyph[lane]));
         p.applyTransform (t);
         if (on)
         {
@@ -398,6 +368,20 @@ void MixStrip::paintLane (juce::Graphics& g, int lane)
         g.setFont (mono (9.0f));
         g.drawText (kName[lane], juce::Rectangle<float> (0.0f, mid + 7.0f, 48.0f, 14.0f), juce::Justification::centred, false);
     }
+}
+
+void MixStrip::paintLane (juce::Graphics& g, int lane)
+{
+    const auto k = static_cast<std::size_t> (lane);
+    const float top = static_cast<float> (kHeader + lane * kLaneH), H = static_cast<float> (kLaneH), mid = top + H * 0.5f;
+    const float half = (H - 12.0f) * 0.5f;
+    const bool hov = hot_ == lane, dragging = drag_.active && drag_.lane == lane;
+    const bool on = isOn (lane);
+    const double dB = db (lane);
+    const auto col = laneColour (lane);
+    const float wx = static_cast<float> (kWaveX), ww = static_cast<float> (kWaveW);
+
+    paintLaneHead (g, lane);
 
     // The wave.
     g.saveState();
@@ -406,16 +390,16 @@ void MixStrip::paintLane (juce::Graphics& g, int lane)
     if (! emptySample)
     {
         g.setColour (grey::line3.brighter (0.05f));
-        dotted (g, wx, wx + ww, mid, 2.0f, 4.0f);
+        draw::dottedH (g, wx, wx + ww, mid, 2.0f, 4.0f);
         g.setColour (grey::line);
-        dotted (g, wx, wx + ww, mid - half * 0.75f, 3.0f, 4.0f);
-        dotted (g, wx, wx + ww, mid + half * 0.75f, 3.0f, 4.0f);
+        draw::dottedH (g, wx, wx + ww, mid - half * 0.75f, 3.0f, 4.0f);
+        draw::dottedH (g, wx, wx + ww, mid + half * 0.75f, 3.0f, 4.0f);
     }
 
     if (emptySample)
     {
         g.setColour (dropOver_ ? col : grey::dis);
-        dashedRect (g, { wx + 0.5f, top + 8.5f, ww - 1.0f, H - 17.0f }, 4.0f, 4.0f);
+        draw::dashedRect (g, { wx + 0.5f, top + 8.5f, ww - 1.0f, H - 17.0f }, 4.0f, 4.0f);
         g.setFont (mono (9.0f));
         g.setColour (grey::t2);
         g.drawText ("drop a .wav here", juce::Rectangle<float> (wx, mid - 14.0f, ww, 16.0f), juce::Justification::centred, false);
@@ -425,7 +409,7 @@ void MixStrip::paintLane (juce::Graphics& g, int lane)
     else if (! on)
     {
         g.setColour (grey::iconOff);
-        dotted (g, wx, wx + ww, mid, 4.0f, 4.0f);
+        draw::dottedH (g, wx, wx + ww, mid, 4.0f, 4.0f);
         g.setColour (grey::t3);
         g.setFont (mono (9.0f));
         g.drawText ("off", juce::Rectangle<float> (wx + ww - 44.0f, mid - 16.0f, 40.0f, 16.0f), juce::Justification::centredRight, false);
@@ -450,7 +434,7 @@ void MixStrip::paintLane (juce::Graphics& g, int lane)
     {
         const float y = mid - half * static_cast<float> (hFrac (dB));
         g.setColour (col.withAlpha (0.4f));
-        dotted (g, wx, wx + ww, y, 2.0f, 3.0f);
+        draw::dottedH (g, wx, wx + ww, y, 2.0f, 3.0f);
         // on whole physical pixels: the glow sprites of the handle are then plain blits, not resamples
         const float phys = static_cast<float> (g.getInternalContext().getPhysicalPixelScaleFactor());
         HandleArt::drawHandle (g, { wx + ww - 12.0f, std::round (y * phys) / phys }, HandleArt::Axis::y, col, dragging ? HandleArt::State::drag : HandleArt::State::hover,
@@ -571,7 +555,7 @@ void MixStrip::drag (juce::Point<float> p, bool shift)
     drag_.last = p;
     if (! drag_.moved)
     {
-        if ((p - drag_.down).getDistanceFromOrigin() < static_cast<float> (tapPx))
+        if ((p - drag_.down).getDistanceFromOrigin() < static_cast<float> (num::kTapPx))
             return;
         drag_.moved = true;
         if (drag_.glyph)

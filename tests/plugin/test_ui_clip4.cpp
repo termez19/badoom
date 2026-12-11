@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
 #include "core/wave_view.h"
 #include "plugin/PluginProcessor.h"
@@ -22,23 +23,13 @@ using namespace bd::test::plugin_support;
 using namespace bd::test::ui_support;
 using namespace bd::plugin::ui;
 using Catch::Approx;
+using bd::test::ui_harness::GestureCount;
+using bd::test::ui_harness::UiEnv;
 
 namespace
 {
-    struct GestureCount : juce::AudioProcessorParameter::Listener
+    struct Env : UiEnv
     {
-        int begins = 0, ends = 0;
-        void parameterValueChanged (int, float) override {}
-        void parameterGestureChanged (int, bool starting) override { (starting ? begins : ends)++; }
-    };
-
-    struct Env
-    {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        int begins = 0, ends = 0;
-        UiContext ctx { *proc, anim, [this] { ++begins; }, [this] { ++ends; } };
         std::map<std::string, std::unique_ptr<GestureCount>> counts;
 
         void watch (const char* id)

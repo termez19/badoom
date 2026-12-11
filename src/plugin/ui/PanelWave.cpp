@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
-#include <initializer_list>
 
 #include "core/ui_math.h"
 #include "plugin/PluginProcessor.h"
+#include "plugin/ui/DrawUtil.h"
+#include "plugin/ui/Gesture.h"
 #include "plugin/ui/Glyphs.h"
 #include "plugin/ui/Theme.h"
 #include "plugin/ui/UiNum.h"
@@ -25,34 +25,14 @@ namespace
     constexpr const char* kDefaultBlurb =
         "crest: sideways = lean left / right, up / down = shape \xc2\xb7 sub: up / down = level, sideways = octave";
 
-    // The words split into lines of at most w px, at spaces (the CSS white-space: normal of .mblurb.two).
-    std::vector<juce::String> wrapLines (const juce::Font& f, const juce::String& text, float w)
-    {
-        std::vector<juce::String> out;
-        juce::StringArray words;
-        words.addTokens (text, " ", "");
-        juce::String cur;
-        for (const auto& word : words)
-        {
-            const auto t = cur.isEmpty() ? word : cur + " " + word;
-            if (juce::GlyphArrangement::getStringWidth (f, t) > w && cur.isNotEmpty())
-            {
-                out.push_back (cur);
-                cur = word;
-            }
-            else
-                cur = t;
-        }
-        if (cur.isNotEmpty())
-            out.push_back (cur);
-        return out;
-    }
     constexpr double kTwoPi = 6.2832;    // the page's own constant
+
+    // a press on the glyph is a tap when it moves at most this far (own value: num::kTapPx is 4 and compares with <)
+    constexpr float kTapMovePx = 3.0f;
 
     // the sub is a deep red, thicker and darker than the body (CS of the mockup)
     const juce::Colour kSubRed { 0xffb30000 };
 
-    double round1 (double v) noexcept { return jsRound (v * 10.0) / 10.0; }
     double smooth (double x) noexcept
     {
         x = std::clamp (x, 0.0, 1.0);
@@ -60,54 +40,12 @@ namespace
     }
     double gainOf (bool on, double db) noexcept { return on && db > -60.0 ? std::pow (10.0, db / 20.0) : 0.0; }
 
-    std::uint64_t keyOf (std::initializer_list<double> values) noexcept
-    {
-        std::uint64_t h = 1469598103934665603ull;
-        for (const double v : values)
-        {
-            std::uint64_t bits = 0;
-            std::memcpy (&bits, &v, sizeof bits);
-            h = (h ^ bits) * 1099511628211ull;
-        }
-        return h;
-    }
-
-    // The parameters one drag touches: each is begun at its first change, all are ended together (one host gesture each).
-    struct Touch
-    {
-        ParamBinding* open[4] {};
-        int n = 0;
-
-        void set (ParamBinding& b, double value)
-        {
-            if (std::abs (b.plain() - value) < 1.0e-6)
-                return;
-            bool known = false;
-            for (int i = 0; i < n; ++i)
-                known = known || open[i] == &b;
-            if (! known && n < 4)
-            {
-                b.begin();
-                open[n++] = &b;
-            }
-            b.set (value);
-        }
-
-        void end()
-        {
-            for (int i = 0; i < n; ++i)
-                open[i]->end();
-            n = 0;
-        }
-    };
-
     // Text with the middle of its line on yMid; x is the left, the right or the middle by `j`.
     void text (juce::Graphics& g, const juce::String& s, float x, float yMid, juce::Justification j, juce::Colour c, float w = 200.0f)
     {
         g.setColour (c);
         g.setFont (mono (9.0f));
-        const float left = j == juce::Justification::right ? x - w : j == juce::Justification::centred ? x - w * 0.5f : x;
-        g.drawText (s, juce::Rectangle<float> (left, yMid - 6.0f, w, 12.0f), j, false);
+        draw::label (g, s, x, yMid, j, { w, 12.0f, 6.0f });
     }
 
     // A label on a dark plate (the words round the crest while it is hot).
@@ -115,20 +53,8 @@ namespace
     {
         const float w = juce::GlyphArrangement::getStringWidth (mono (9.0f), s);
         const float left = j == juce::Justification::right ? x - w : j == juce::Justification::centred ? x - w * 0.5f : x;
-        g.setColour (juce::Colours::black.withAlpha (0.8f));
-        g.fillRect (left - 3.0f, yMid - 6.0f, w + 6.0f, 12.0f);
+        draw::plate (g, { left - 3.0f, yMid - 6.0f, w + 6.0f, 12.0f }, 0.8f);
         text (g, s, left, yMid, juce::Justification::left, lit ? grey::t1 : grey::t3, w + 2.0f);
-    }
-
-    void polyline (juce::Path& p, const std::vector<juce::Point<float>>& pts)
-    {
-        for (size_t i = 0; i < pts.size(); ++i)
-        {
-            if (i == 0)
-                p.startNewSubPath (pts[i]);
-            else
-                p.lineTo (pts[i]);
-        }
     }
 
     // P.curve: halo, glow, core from the cache; a hand dragging drops the halo and the blur (no blur per frame).
@@ -176,7 +102,7 @@ struct PanelWave::Impl
     int octave() const { return -std::clamp (static_cast<int> (std::lround (subOct.plain())), 0, 2); }
 
     ParamBinding wave, bend, subOct, subOn, subDb, bodyOn, bodyDb;
-    Touch touch;   // the drag in the hand
+    ParamTouch touch;   // the drag in the hand
 };
 
 // ---- the maths --------------------------------------------------------------------------------------------------------
@@ -271,7 +197,7 @@ bool PanelWave::onOfY (double y) noexcept
 double PanelWave::dbOfY (double y) noexcept
 {
     const double u = std::clamp ((kYS - y) / kAS, 0.0, 1.0);
-    return std::clamp (round1 (kSubMin + u * -kSubMin), kSubMin, 0.0);
+    return std::clamp (num::round1 (kSubMin + u * -kSubMin), kSubMin, 0.0);
 }
 
 juce::String PanelWave::leanText (double bend)
@@ -331,7 +257,7 @@ PanelWave::PanelWave (UiContext& ctx)
     row_.onSelect = [this] (int i)   // one complete change: the shape and its lean (the saw is bend -1, the rest start straight)
     {
         ctx_.begin();
-        Touch t;
+        ParamTouch t;
         t.set (impl_->wave, i);
         t.set (impl_->bend, i == 2 ? -1.0 : 0.0);
         t.end();
@@ -359,7 +285,7 @@ void PanelWave::paintContent (juce::Graphics& g, juce::Rectangle<int> area)
     g.setFont (mono (10.0f));
     const auto font = mono (10.0f);
     int y = area.getY() + kHintTop;
-    for (const auto& line : wrapLines (font, row_.blurbShown(), static_cast<float> (area.getWidth())))
+    for (const auto& line : draw::wrapWords (font, row_.blurbShown(), static_cast<float> (area.getWidth()), false))
     {
         g.drawText (line, area.getX(), y, area.getWidth(), 14, juce::Justification::centredLeft, false);
         y += 14;
@@ -422,10 +348,10 @@ void PanelWave::mouseUp (const juce::MouseEvent& e)
     if (e.eventComponent != &canvas_ || ! tapValid_)
         return;
     tapValid_ = false;
-    if (e.position.getDistanceFrom (tapDown_) > 3.0f)
+    if (e.position.getDistanceFrom (tapDown_) > kTapMovePx)
         return;
     ctx_.begin();
-    Touch t;
+    ParamTouch t;
     t.set (impl_->subOn, impl_->on() ? 0.0 : 1.0);
     t.end();
     ctx_.end();
@@ -433,12 +359,14 @@ void PanelWave::mouseUp (const juce::MouseEvent& e)
 
 std::vector<PicHandle> PanelWave::makeHandles()
 {
-    auto& I = *impl_;
-    const auto C = colourOf (Setting::wave);
     const bool top = pointerY_ < static_cast<float> (kSep);
-    const bool subHeld = canvas_.heldId() == sub;
+    return { crestHandle (top), subHandle (top) };
+}
 
-    // ---- the crest: sideways = the lean, up / down = the shape ----
+// the crest: sideways = the lean, up / down = the shape
+PicHandle PanelWave::crestHandle (bool top)
+{
+    const auto C = colourOf (Setting::wave);
     PicHandle c;
     c.id = crest;
     c.kind = PicHandle::Kind::node;
@@ -475,7 +403,7 @@ std::vector<PicHandle> PanelWave::makeHandles()
     c.dbl = [this]   // sine, no lean
     {
         auto& i = *impl_;
-        Touch t;
+        ParamTouch t;
         t.set (i.wave, 0.0);
         t.set (i.bend, 0.0);
         t.end();
@@ -483,7 +411,7 @@ std::vector<PicHandle> PanelWave::makeHandles()
     c.key = [this] (int lr, int ud, bool fine)   // left / right = the lean (0.05, Shift 0.01), up / down = the shape
     {
         auto& i = *impl_;
-        Touch t;
+        ParamTouch t;
         Crest k = crestStart (i.waveIndex(), bendShown());
         if (lr != 0)
         {
@@ -513,7 +441,15 @@ std::vector<PicHandle> PanelWave::makeHandles()
         return s;
     };
 
-    // ---- the sub: sideways = the octave, up / down = the level ----
+    return c;
+}
+
+// the sub: sideways = the octave, up / down = the level
+PicHandle PanelWave::subHandle (bool top)
+{
+    auto& I = *impl_;
+    const auto C = colourOf (Setting::wave);
+    const bool subHeld = canvas_.heldId() == sub;
     const bool on = I.on();
     const int oct = I.octave();
     const auto node = nodeOf (on, I.subDb.plain(), oct);
@@ -563,19 +499,19 @@ std::vector<PicHandle> PanelWave::makeHandles()
     h.dbl = [this]   // on / off
     {
         auto& i = *impl_;
-        Touch t;
+        ParamTouch t;
         t.set (i.subOn, i.on() ? 0.0 : 1.0);
         t.end();
     };
     h.key = [this] (int lr, int ud, bool fine)   // up / down = level (1 dB, Shift 0.1), left / right = octave
     {
         auto& i = *impl_;
-        Touch t;
+        ParamTouch t;
         if (ud != 0)
         {
             const double cur = i.subDb.plain();
             t.set (i.subOn, 1.0);
-            t.set (i.subDb, std::clamp (round1 (cur + ud * (fine ? 0.1 : 1.0)), -60.0, std::max (0.0, cur)));
+            t.set (i.subDb, std::clamp (num::round1 (cur + ud * (fine ? 0.1 : 1.0)), -60.0, std::max (0.0, cur)));
         }
         else if (lr != 0)
             t.set (i.subOct, static_cast<double> (-std::clamp (i.octave() - lr, -2, 0)));
@@ -590,7 +526,7 @@ std::vector<PicHandle> PanelWave::makeHandles()
         return juce::String (uimath::toFixed (i.subDb.plain(), 1)) + " dB" + kGap + (o == 0 ? juce::String ("same") : juce::String (o) + " oct");
     };
 
-    return { c, h };
+    return h;
 }
 
 // ---- the picture ------------------------------------------------------------------------------------------------------
@@ -648,16 +584,11 @@ void PanelWave::paintPicture (juce::Graphics& g, PicCanvas& cv)
 
     // the glyph of the sub: a tap switches it on / off
     {
-        juce::Path gl;
-        for (int i = 0; i <= 20; ++i)
+        const juce::Path gl = draw::pathOf (21, [] (int i)
         {
-            const float x = 5.0f + static_cast<float> (i);
-            const float y = static_cast<float> (kYS - 12.0) - std::sin (static_cast<float> (i) / 20.0f * 6.2832f) * 4.0f;
-            if (i == 0)
-                gl.startNewSubPath (x, y);
-            else
-                gl.lineTo (x, y);
-        }
+            return juce::Point<float> (5.0f + static_cast<float> (i),
+                                       static_cast<float> (kYS - 12.0) - std::sin (static_cast<float> (i) / 20.0f * 6.2832f) * 4.0f);
+        });
         g.setColour (on ? (glyphHover_ ? mixWhite (C, 0.5f) : C) : (glyphHover_ ? juce::Colour (0xffb0b0b0) : grey::iconOff));
         g.strokePath (gl, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         text (g, on ? "sub" : "sub off", 2.0f, static_cast<float> (kYS + 4.0), juce::Justification::left,
@@ -666,24 +597,21 @@ void PanelWave::paintPicture (juce::Graphics& g, PicCanvas& cv)
 
     // the sub: a thick dark red sine that stretches with the octave; off = a dashed grey line
     juce::Path subPath, topPath, sumPath;
-    polyline (subPath, sb);
-    polyline (topPath, top);
-    polyline (sumPath, sm);
+    draw::polyline (subPath, sb);
+    draw::polyline (topPath, top);
+    draw::polyline (sumPath, sm);
     if (on)
     {
         g.setColour (kSubRed.withAlpha (0.45f));
         g.strokePath (subPath, juce::PathStrokeType (5.0f));
-        curve (g, glow_, subPath, kSubRed, live, keyOf ({ 2.0, static_cast<double> (oct), am }), 0.9f);
+        curve (g, glow_, subPath, kSubRed, live, num::cacheKeyPlain ({ 2.0, static_cast<double> (oct), am }), 0.9f);
     }
     else
     {
-        juce::Path dashed;
-        const float dashes[] = { 2.0f, 3.0f };
-        juce::PathStrokeType (1.0f).createDashedStroke (dashed, subPath, dashes, 2);
         g.setColour (grey::iconOff);
-        g.fillPath (dashed);
+        draw::dashedStroke (g, subPath, 1.0f, { 2.0f, 3.0f });
     }
-    curve (g, glow_, topPath, C, live, keyOf ({ 1.0, static_cast<double> (wave), bend }));
+    curve (g, glow_, topPath, C, live, num::cacheKeyPlain ({ 1.0, static_cast<double> (wave), bend }));
 
     // the white line = what you hear of the body and the sub together
     if (on && gS > 0.0)
@@ -699,7 +627,7 @@ void PanelWave::paintPicture (juce::Graphics& g, PicCanvas& cv)
     {
         const double x = kX0 + 0.25 * kPw * stretch (o);
         const bool act = o == oct && on;
-        g.setColour (act ? C : juce::Colour (0xff333333));
+        g.setColour (act ? C : grey::dis);
         g.fillRect (static_cast<int> (std::floor (x)), static_cast<int> (kYS + kAS) + 4, 1, 5);
         text (g, o == 0 ? juce::String ("same") : juce::String (o) + " oct", static_cast<float> (x), static_cast<float> (kPicH) - 7.0f,
               juce::Justification::centred, act ? grey::t1 : grey::t3, 60.0f);

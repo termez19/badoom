@@ -16,7 +16,7 @@ static_assert(sizeof(float) == 4);
 
 namespace {
 
-constexpr int kEngineSr = 48000;  // kick.js:16
+constexpr int kEngineSrI = static_cast<int>(kEngineSr);  // kick.js:16, the int form of bd::kEngineSr
 
 // kick.js:367 (the alphabet) and :368 (inverse table, -1 = not a base64 character).
 constexpr char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -107,7 +107,7 @@ std::shared_ptr<const LayerSample> finish(std::vector<float> pcm, std::string b6
     auto s = std::make_shared<LayerSample>();
     if (reencode) {
         s->b64 = f32ToB64(pcm);
-        s->srcSr = kEngineSr;
+        s->srcSr = kEngineSrI;
     } else {
         s->b64 = std::move(b64);
         s->srcSr = srcSr;
@@ -296,7 +296,6 @@ std::vector<float> resampleJs(const std::vector<float>& x, int srIn, int srOut, 
     std::size_t n = resampledLength(x.size(), srIn, srOut);  // kick.js:345
     if (maxOut > 0 && n > maxOut) n = maxOut;
     std::vector<float> y(n);
-    constexpr double pi = 3.141592653589793;
     constexpr int Z = 32, RES = 256;                                            // kick.js:346
     const double cut = std::min(1.0, ratio) * 0.95;                              // kick.js:346
     const int W = static_cast<int>(std::ceil(Z / cut));
@@ -304,7 +303,7 @@ std::vector<float> resampleJs(const std::vector<float>& x, int srIn, int srOut, 
     std::vector<double> tab(static_cast<std::size_t>(Z) * RES + 2);              // kick.js:347
     for (std::size_t i = 0; i < tab.size(); ++i) {
         const double u = static_cast<double>(i) / RES, r = u / Z;
-        tab[i] = (u == 0 ? 1.0 : jsm::sin(pi * u) / (pi * u)) * (r < 1 ? dsp::besselI0(beta * jsm::sqrt(1 - r * r)) / i0b : 0.0);
+        tab[i] = (u == 0 ? 1.0 : jsm::sin(jsm::kPi * u) / (jsm::kPi * u)) * (r < 1 ? dsp::besselI0(beta * jsm::sqrt(1 - r * r)) / i0b : 0.0);
     }
     const long long xl = static_cast<long long>(x.size());
     for (std::size_t m = 0; m < n; ++m) {  // kick.js:352
@@ -343,8 +342,8 @@ std::shared_ptr<const LayerSample> makeSample(int sr, std::string b64, std::stri
         if (x.empty()) return nullptr;
         bool cleaned = cleanNonFinite(x);
         // Cut = the full 48 kHz result is longer than maxFrames (pcm itself is already computed only up to the cap).
-        const bool cut = maxFrames > 0 && resampledLength(x.size(), sr, kEngineSr) > maxFrames;
-        std::vector<float> pcm = sr != kEngineSr ? resampleJs(x, sr, kEngineSr, maxFrames) : std::move(x);  // kick.js:405
+        const bool cut = maxFrames > 0 && resampledLength(x.size(), sr, kEngineSrI) > maxFrames;
+        std::vector<float> pcm = sr != kEngineSrI ? resampleJs(x, sr, kEngineSrI, maxFrames) : std::move(x);  // kick.js:405
         cleaned = cleanNonFinite(pcm) || cleaned;
         return finish(std::move(pcm), std::move(b64), sr, name, maxFrames, cleaned || cut);
     } catch (...) {
@@ -369,9 +368,9 @@ std::shared_ptr<const LayerSample> importWav(const std::uint8_t* bytes, std::siz
             return nullptr;
         }
         cleanNonFinite(mono);
-        std::vector<float> pcm = resampleJs(mono, w.sr, kEngineSr, maxFrames);  // kick.js:760
+        std::vector<float> pcm = resampleJs(mono, w.sr, kEngineSrI, maxFrames);  // kick.js:760
         cleanNonFinite(pcm);
-        auto s = finish(std::move(pcm), std::string(), kEngineSr, name, maxFrames, true);
+        auto s = finish(std::move(pcm), std::string(), kEngineSrI, name, maxFrames, true);
         if (!s && err != nullptr) *err = "WAV has no audio";
         return s;
     } catch (...) {

@@ -62,7 +62,9 @@ namespace
         if (is ("filterAmount") || is ("filterSlope") || is ("filterRes")) return Setting::filter;
         if (is ("wideAmount")) return Setting::wide;
         if (is ("outPush") || is ("outMode") || is ("outKnee")) return Setting::clip;
-        if (is ("noiseLevel") || is ("hitSource")) return Setting::layer;
+        // LAYERS shows the MIX lanes it drags (tick, sample, noise)
+        if (is ("mixHitDb") || is ("mixHitOn") || is ("mixSampleDb") || is ("mixSampleOn") || is ("mixNoiseDb") || is ("mixNoiseOn"))
+            return Setting::layer;
         return std::nullopt;
     }
 
@@ -912,8 +914,13 @@ void Editor::setCurrent (std::shared_ptr<const bd::WaveView> v)
     frame_.setReadout (curView_ != nullptr && curView_->playedEndMs > 0.0
                            ? juce::String (kRootName) + juce::String::fromUTF8 (" \xc2\xb7 ") + juce::String (juce::roundToInt (curView_->playedEndMs)) + " ms"
                            : juce::String());   // the note of the root and the length as played, what the drag .wav holds
-    layer_->setView (curView_);   // the stems and the spectrum of the tabs
-    mix_->setView (curView_);
+    // MIX and the LAYERS tabs draw the stems. A long dirty sound gets them from the worker a moment later; every step of a
+    // drag in MIX renders such a take again, and its lanes would flash flat each time. Until the new stems come they keep
+    // the last ones: a lane is drawn to its own peak, so a level change does not change its shape.
+    if (curView_ == nullptr || ! curView_->stemsPending || stemsView_ == nullptr || stemsView_->stemsPending)
+        stemsView_ = curView_;
+    layer_->setView (stemsView_);   // the stems and the spectrum of the tabs
+    mix_->setView (stemsView_);
     snaps_->setView (curView_);   // the view on the stage, after withRelease (SnapBlock.h)
     if (curView_ != nullptr)
     {

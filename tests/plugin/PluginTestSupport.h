@@ -1,5 +1,6 @@
-// Helpers of the plugin tests (W5-A and the packages after it). The runner has no message loop: the fixture only
-// starts JUCE, and tests call Processor::pollParams() themselves (the 30 ms timer never fires there).
+// Helpers of the plugin tests. The runner has no message loop: the fixture only starts JUCE, and tests call
+// Processor::pollParams() themselves (the 30 ms timer never fires there). makeProcessor lives in UiHarness.h (the review
+// tool uses it too) and is brought here under its old name.
 #pragma once
 
 #include <cmath>
@@ -11,6 +12,7 @@
 
 #include "plugin/Params.h"
 #include "plugin/PluginProcessor.h"
+#include "UiHarness.h"
 #include "plugin/SpecParams.h"
 
 namespace bd::test::plugin_support
@@ -21,13 +23,7 @@ struct PluginTestFixture
     juce::ScopedJuceInitialiser_GUI juceInit;
 };
 
-inline std::unique_ptr<bd::plugin::Processor> makeProcessor (double sr = 48000.0, int block = 512, int outChannels = 2)
-{
-    auto p = std::make_unique<bd::plugin::Processor>();
-    p->setPlayConfigDetails (0, outChannels, sr, block);
-    p->prepareToPlay (sr, block);
-    return p;
-}
+using bd::test::ui_harness::makeProcessor;
 
 // Plain value (ms, dB, index ...) through the host path: the 0..1 value, like a DAW sets it.
 inline void setPlain (bd::plugin::Processor& p, const char* id, double plain)

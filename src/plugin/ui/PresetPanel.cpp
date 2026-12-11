@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/preset.h"
+#include "plugin/ui/DrawUtil.h"
 #include "plugin/ui/Theme.h"
 
 namespace bd::plugin::ui
@@ -36,14 +37,7 @@ namespace
         return juce::GlyphArrangement::getStringWidth (f, s);
     }
 
-    const juce::Colour kHeadGrey { 0xff444444 };   // S:234, S:246
-    const juce::Colour kIconGrey { 0xff4a4a4a };   // S:243
-
-    // The page's 14 x 12 row actions (S:2292) and the 28 x 15 button glyphs (S:2293-2295).
-    juce::Path svg (const char* d)
-    {
-        return juce::Drawable::parseSVGPath (d);
-    }
+    // The page's 14 x 12 row actions (S:2292) and the 28 x 15 button glyphs (S:2293-2295): draw::cachedSvgPath, literals only.
 } // namespace
 
 // ======================================================================================================================
@@ -747,7 +741,7 @@ public:
           underline_ (underline)
     {
         if (glyphPath != nullptr)
-            glyph_ = svg (glyphPath);
+            glyph_ = draw::cachedSvgPath (glyphPath);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     }
 
@@ -849,14 +843,14 @@ public:
         setColour (juce::TextEditor::highlightedTextColourId, grey::t1);
         setColour (juce::TextEditor::highlightColourId, juce::Colour (0x40e6e6e6));
         setColour (juce::CaretComponent::caretColourId, grey::t1);
-        setTextToShowWhenEmpty (placeholder, kHeadGrey);
+        setTextToShowWhenEmpty (placeholder, grey::axis);
         setSelectAllWhenFocused (false);
     }
 
     void paintOverChildren (juce::Graphics& g) override
     {
         juce::TextEditor::paintOverChildren (g);
-        g.setColour (hasKeyboardFocus (true) ? grey::t1 : juce::Colour (0xff333333));
+        g.setColour (hasKeyboardFocus (true) ? grey::t1 : grey::dis);
         g.fillRect (0, getHeight() - 1, getWidth(), 1);
     }
 };
@@ -869,12 +863,12 @@ public:
 
     Body (PresetPanel& owner, PresetModel& model) : owner_ (owner), model_ (model)
     {
-        folder_ = std::make_unique<Flat> ("show folder", "M1.5 2.5H5.5L7 4H12.5V10.5H1.5Z", 14.0f, 12.0f, 10.0f, 0.06f, kHeadGrey, kHeadGrey, 6.0f);
+        folder_ = std::make_unique<Flat> ("show folder", "M1.5 2.5H5.5L7 4H12.5V10.5H1.5Z", 14.0f, 12.0f, 10.0f, 0.06f, grey::axis, grey::axis, 6.0f);
         folder_->onClick = [this] { owner_.clickShowFolder(); };
         addAndMakeVisible (*folder_);
-        ren_ = svg ("M2 11.5L2.8 8.6L9.6 1.8L11.7 3.9L4.9 10.7ZM8.3 3.1L10.4 5.2");
-        exp_ = svg ("M7 8.5V1.5M4.2 4.2L7 1.5L9.8 4.2M2 8V11.5H12V8");
-        del_ = svg ("M3 2.5L11 10.5M11 2.5L3 10.5");
+        ren_ = draw::cachedSvgPath ("M2 11.5L2.8 8.6L9.6 1.8L11.7 3.9L4.9 10.7ZM8.3 3.1L10.4 5.2");
+        exp_ = draw::cachedSvgPath ("M7 8.5V1.5M4.2 4.2L7 1.5L9.8 4.2M2 8V11.5H12V8");
+        del_ = draw::cachedSvgPath ("M3 2.5L11 10.5M11 2.5L3 10.5");
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
     }
 
@@ -1008,7 +1002,7 @@ public:
         const bool ed = model_.edited();
         const auto head = preset (10.0f, 0.08f);
         g.setFont (head);
-        g.setColour (kHeadGrey);
+        g.setColour (grey::axis);
         g.drawText ("factory", juce::Rectangle<int> (kPad, 0, 200, kHeadRowH), juce::Justification::centredLeft, false);
         g.drawText ("yours", juce::Rectangle<int> (kPad, yoursHeadY(), 200, kHeadRowH), juce::Justification::centredLeft, false);
 
@@ -1063,7 +1057,7 @@ public:
                     const auto ar = actRect (i, a);
                     auto p = a == 0 ? ren_ : a == 1 ? exp_ : del_;
                     p.applyTransform (juce::AffineTransform::translation (static_cast<float> (ar.getX() + 5), static_cast<float> (ar.getY() + 6)));
-                    g.setColour (hv && hoverAct_ == a ? grey::t1 : kIconGrey);
+                    g.setColour (hv && hoverAct_ == a ? grey::t1 : grey::iconOff);
                     g.strokePath (p, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 }
             }
@@ -1072,7 +1066,7 @@ public:
         if (nu() == 0)
         {
             g.setFont (preset (10.0f, 0.0f));
-            g.setColour (kHeadGrey);
+            g.setColour (grey::axis);
             g.drawText ("nothing saved yet", juce::Rectangle<int> (kPad + 10, yoursHeadY() + kHeadRowH, 250, kRowH), juce::Justification::centredLeft, false);
         }
     }
@@ -1159,16 +1153,16 @@ PresetPanel::PresetPanel (PresetModel& m) : Panel ("presets", kContentW, 200), m
     };
     addAndMakeVisible (*field_);
 
-    saveBtn_ = std::make_unique<Flat> ("save", "M8 1.5H18L20.5 4V13.5H8ZM11 1.5V5.5H16.5V1.5M11 13.5V9.5H17.5V13.5", 28.0f, 15.0f, 11.0f, 0.06f, kIconGrey,
+    saveBtn_ = std::make_unique<Flat> ("save", "M8 1.5H18L20.5 4V13.5H8ZM11 1.5V5.5H16.5V1.5M11 13.5V9.5H17.5V13.5", 28.0f, 15.0f, 11.0f, 0.06f, grey::iconOff,
                                        grey::t2, 7.0f);
     saveBtn_->setTitle ("save the whole sound under this name");
     saveBtn_->onClick = [this] { pressSave(); };
     addAndMakeVisible (*saveBtn_);
-    exportAllBtn_ = std::make_unique<Flat> ("export all", "M14 10V1.5M10.5 5L14 1.5L17.5 5M6 9.5V13.5H22V9.5", 28.0f, 15.0f, 11.0f, 0.06f, kIconGrey, grey::t2, 7.0f);
+    exportAllBtn_ = std::make_unique<Flat> ("export all", "M14 10V1.5M10.5 5L14 1.5L17.5 5M6 9.5V13.5H22V9.5", 28.0f, 15.0f, 11.0f, 0.06f, grey::iconOff, grey::t2, 7.0f);
     exportAllBtn_->setTitle ("all your presets as one .json file");
     exportAllBtn_->onClick = [this] { clickExportAll(); };
     addAndMakeVisible (*exportAllBtn_);
-    importBtn_ = std::make_unique<Flat> ("import", "M14 1.5V10M10.5 6.5L14 10L17.5 6.5M6 9.5V13.5H22V9.5", 28.0f, 15.0f, 11.0f, 0.06f, kIconGrey, grey::t2, 7.0f);
+    importBtn_ = std::make_unique<Flat> ("import", "M14 1.5V10M10.5 6.5L14 10L17.5 6.5M6 9.5V13.5H22V9.5", 28.0f, 15.0f, 11.0f, 0.06f, grey::iconOff, grey::t2, 7.0f);
     importBtn_->setTitle ("add presets from a .json file. Dropping the file on the plugin does the same");
     importBtn_->onClick = [this] { clickImport(); };
     addAndMakeVisible (*importBtn_);

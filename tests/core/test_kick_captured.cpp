@@ -13,16 +13,11 @@
 #include "core/kick_params.h"
 #include "core/kick_render.h"
 #include "core/sample.h"
+#include "support/spec_helpers.h"
+
+using bd::test::parseOk;
 
 namespace {
-
-bd::json::Value J(const std::string& text) {
-    std::string err;
-    bd::json::Value v = bd::json::parse(text, err);
-    INFO(err);
-    REQUIRE(err.empty());
-    return v;
-}
 
 // pcm[i] = 0.6 sin(0.9 i) + 0.2 cos(2.1 i), the same sample as the node script of the literals below.
 std::vector<float> testPcm(std::size_t n) {
@@ -39,7 +34,7 @@ std::string clickJson(const std::string& b64, const std::string& source, double 
 }
 
 bd::KickParams make(const std::string& click, double length, double outGain) {
-    return bd::normalize(J("{\"length\":" + std::to_string(length) + ",\"click\":" + click +
+    return bd::normalize(parseOk("{\"length\":" + std::to_string(length) + ",\"click\":" + click +
                            ",\"out\":{\"gain\":" + std::to_string(outGain) + ",\"limit\":false}}"));
 }
 
@@ -62,7 +57,7 @@ TEST_CASE("kick_captured_normalize_keeps_sample", "[kick_captured]") {
     const std::string b64 = bd::f32ToB64(pcm);
     CHECK(b64 == kB64);  // node Float32 bytes, the same text
 
-    const bd::KickParams p = bd::normalize(J("{\"click\":" + clickJson(b64, "captured", 0.7, 3, 20) + "}"));
+    const bd::KickParams p = bd::normalize(parseOk("{\"click\":" + clickJson(b64, "captured", 0.7, 3, 20) + "}"));
     REQUIRE(p.click.source == bd::ClickSource::Captured);
     REQUIRE(p.click.captured != nullptr);
     CHECK(p.click.captured->pcm == pcm);
@@ -70,28 +65,28 @@ TEST_CASE("kick_captured_normalize_keeps_sample", "[kick_captured]") {
     CHECK(p.click.captured->b64 == b64);
 
     // another source rate is resampled to 48 kHz (frames x 2), b64 and srcSr stay as given
-    const bd::KickParams q = bd::normalize(J("{\"click\":" + clickJson(b64, "captured", 0.7, 3, 20, 24000) + "}"));
+    const bd::KickParams q = bd::normalize(parseOk("{\"click\":" + clickJson(b64, "captured", 0.7, 3, 20, 24000) + "}"));
     REQUIRE(q.click.captured != nullptr);
     CHECK(q.click.captured->pcm.size() == 32);
     CHECK(q.click.captured->srcSr == 24000);
     CHECK(q.click.captured->b64 == b64);
 
     // a missing sr counts as 48 kHz (kick.js:402)
-    const bd::KickParams r = bd::normalize(J("{\"click\":{\"source\":\"captured\",\"captured\":{\"b64\":\"" + b64 + "\"}}}"));
+    const bd::KickParams r = bd::normalize(parseOk("{\"click\":{\"source\":\"captured\",\"captured\":{\"b64\":\"" + b64 + "\"}}}"));
     REQUIRE(r.click.captured != nullptr);
     CHECK(r.click.captured->pcm == pcm);
 
     // data are kept only for the captured source
-    const bd::KickParams s = bd::normalize(J("{\"click\":" + clickJson(b64, "synth", 0.7, 3, 20) + "}"));
+    const bd::KickParams s = bd::normalize(parseOk("{\"click\":" + clickJson(b64, "synth", 0.7, 3, 20) + "}"));
     CHECK(s.click.source == bd::ClickSource::Synth);
     CHECK(s.click.captured == nullptr);
-    const bd::KickParams n = bd::normalize(J("{\"click\":" + clickJson(b64, "none", 0.7, 3, 20) + "}"));
+    const bd::KickParams n = bd::normalize(parseOk("{\"click\":" + clickJson(b64, "none", 0.7, 3, 20) + "}"));
     CHECK(n.click.source == bd::ClickSource::None);
     CHECK(n.click.captured == nullptr);
 }
 
 TEST_CASE("kick_captured_normalize_falls_back_to_synth", "[kick_captured]") {
-    const auto src = [](const std::string& text) { return bd::normalize(J(text)).click.source; };
+    const auto src = [](const std::string& text) { return bd::normalize(parseOk(text)).click.source; };
     // kick.js:187: captured without b64 is synth
     CHECK(src(R"({"click":{"source":"captured"}})") == bd::ClickSource::Synth);
     CHECK(src(R"({"click":{"source":"captured","captured":null}})") == bd::ClickSource::Synth);
@@ -103,11 +98,11 @@ TEST_CASE("kick_captured_normalize_falls_back_to_synth", "[kick_captured]") {
     CHECK(src("{\"click\":" + clickJson(kB64, "captured", 0.4, 0, 20, 100) + "}") == bd::ClickSource::Synth);
     CHECK(src("{\"click\":" + clickJson(kB64, "captured", 0.4, 0, 20, 900000) + "}") == bd::ClickSource::Synth);
     for (const char* t : {R"({"click":{"source":"captured"}})", R"({"click":{"source":"captured","captured":{"b64":"AAAA"}}})"})
-        CHECK(bd::normalize(J(t)).click.captured == nullptr);
+        CHECK(bd::normalize(parseOk(t)).click.captured == nullptr);
 }
 
 TEST_CASE("kick_captured_tojson_roundtrip", "[kick_captured]") {
-    const bd::KickParams p = bd::normalize(J("{\"click\":" + clickJson(kB64, "captured", 0.7, 3, 200, 24000) + "}"));
+    const bd::KickParams p = bd::normalize(parseOk("{\"click\":" + clickJson(kB64, "captured", 0.7, 3, 200, 24000) + "}"));
     const bd::json::Value j = bd::toJson(p);
     const bd::json::Value& cap = j.obj("click").obj("captured");
     REQUIRE(cap.isObject());

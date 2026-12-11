@@ -8,6 +8,7 @@
 #include "core/ui_math.h"
 #include "core/voice/glide_sync.h"
 #include "plugin/ui/Theme.h"
+#include "plugin/ui/UiNum.h"
 
 namespace bd::plugin::ui
 {
@@ -16,9 +17,9 @@ namespace
 {
     using G = PanelGlide::Geom;
 
-    double clampD (double v, double lo, double hi) noexcept { return v < lo ? lo : v > hi ? hi : v; }
+    // Not ui::clampD (UiNum.h): this one passes NaN and -0.0 through unchanged, min/max turns them into lo.
+    double clampKeep (double v, double lo, double hi) noexcept { return v < lo ? lo : v > hi ? hi : v; }
     int jsRoundI (double v) noexcept { return static_cast<int> (std::floor (v + 0.5)); }   // Math.round
-    std::uint64_t mixKey (std::uint64_t h, std::uint64_t v) noexcept { return (h ^ v) * 0x100000001b3ull; }
 
     double ease (double u) noexcept { return u * u * (3.0 - 2.0 * u); }   // S:876
 
@@ -223,7 +224,7 @@ void PanelGlide::setMode (int m)   // S:1278
 void PanelGlide::setGlide (double ms)   // S:1270: clamp(round(ms), 0, GLIDE_MAX)
 {
     gesture_.touch (ms_);
-    ms_.set (clampD (std::floor (ms + 0.5), 0.0, kMsMax));
+    ms_.set (clampKeep (std::floor (ms + 0.5), 0.0, kMsMax));
 }
 
 void PanelGlide::setNote (double pageIndex)   // S:1271
@@ -265,9 +266,9 @@ void PanelGlide::glideSet (double v)   // S:1283
     if (mode() == mOff)
         setMode (lastOn_);
     if (sync())
-        setNote (clampD (v, 0.0, 1.0) * kLastNote);
+        setNote (clampKeep (v, 0.0, 1.0) * kLastNote);
     else
-        setGlide (uimath::gRound (uimath::gOfU (clampD (v, 0.0, 1.0))));
+        setGlide (uimath::gRound (uimath::gOfU (clampKeep (v, 0.0, 1.0))));
 }
 
 float PanelGlide::nodeX() const
@@ -288,7 +289,7 @@ std::vector<PicHandle> PanelGlide::makeHandles()
     h.start = [this, x = h.x] { dragX_ = x; };
     h.drag = [this] (const DragInfo& d)
     {
-        dragX_ = clampD (dragX_ + d.dx, G::x0 - 30, G::x0 + G::span);
+        dragX_ = clampKeep (dragX_ + d.dx, G::x0 - 30, G::x0 + G::span);
         glideSet (dragX_ < G::x0 - 12 ? -1.0 : sync() ? (dragX_ - G::x0 - 16) / (15.0 * kLastNote) : (dragX_ - G::x0) / G::span);
     };
     h.end = [this] (bool cancel) { gesture_.finish (cancel); };
@@ -313,7 +314,7 @@ std::vector<PicHandle> PanelGlide::makeHandles()
         else if (sync())
             setNote (noteIndex() + d);
         else
-            setGlide (uimath::gRound (uimath::gOfU (clampD (uimath::uOfG (glideMs()) + d * (shift ? 0.005 : 0.03), 0.0, 1.0))));
+            setGlide (uimath::gRound (uimath::gOfU (clampKeep (uimath::uOfG (glideMs()) + d * (shift ? 0.005 : 0.03), 0.0, 1.0))));
         gesture_.finish (false);
     };
     h.hint = [this]   // S:1857
@@ -382,23 +383,23 @@ void PanelGlide::paintPicture (juce::Graphics& g, PicCanvas& c)
         for (float x = G::x0; x < x1; x += 2.0f)
         {
             const double u = isSync ? (x - G::x0) / (x1 - G::x0) : uimath::gOfU ((x - G::x0) / G::span) / ms;
-            b.lineTo (x, static_cast<float> (G::yl + (G::yh - G::yl) * ease (clampD (u, 0.0, 1.0))));
+            b.lineTo (x, static_cast<float> (G::yl + (G::yh - G::yl) * ease (clampKeep (u, 0.0, 1.0))));
         }
     b.lineTo (x1, G::yh);
     b.lineTo (xr, G::yh);
 
     if (lit)
     {
-        const std::uint64_t ka = mixKey (0x51ed270b, static_cast<std::uint64_t> (mode()));
-        std::uint64_t kb = mixKey (0xa3b1c5d7, static_cast<std::uint64_t> (mode()));
-        kb = mixKey (kb, static_cast<std::uint64_t> (std::lround (x1 * 8.0f)));
-        kb = mixKey (kb, static_cast<std::uint64_t> (isSync ? 1 : 0) * 100000u + static_cast<std::uint64_t> (ms));
-        drawNeonCurve (g, glow_, a, C, live, false, 1.0f, ka);
-        drawNeonCurve (g, glow_, b, C, live, false, 1.0f, kb);
+        const std::uint64_t ka = num::cacheKeyStep (0x51ed270b, static_cast<std::uint64_t> (mode()));
+        std::uint64_t kb = num::cacheKeyStep (0xa3b1c5d7, static_cast<std::uint64_t> (mode()));
+        kb = num::cacheKeyStep (kb, static_cast<std::uint64_t> (std::lround (x1 * 8.0f)));
+        kb = num::cacheKeyStep (kb, static_cast<std::uint64_t> (isSync ? 1 : 0) * 100000u + static_cast<std::uint64_t> (ms));
+        drawNeon (g, glow_, a, C, live, false, 1.0f, ka);
+        drawNeon (g, glow_, b, C, live, false, 1.0f, kb);
     }
     else
     {
-        g.setColour (juce::Colour (0xff5a5a5a));
+        g.setColour (grey::offLine);
         g.strokePath (a, juce::PathStrokeType (1.0f));
         g.strokePath (b, juce::PathStrokeType (1.0f));
     }

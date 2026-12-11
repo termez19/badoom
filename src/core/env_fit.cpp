@@ -4,12 +4,13 @@
 #include <cmath>
 
 #include "core/dsp/curves.h"
+#include "core/jsval.h"
 
 namespace bd {
 
 namespace {
 
-double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+using jsval::clamp;
 double round1(double v) { return std::round(v * 10) / 10; }
 double round2(double v) { return std::round(v * 100) / 100; }
 
@@ -28,14 +29,7 @@ double pageHoldTime(const LengthResult& a) {
 double envLevel(const std::vector<Dot>& amp, double t) {
     const std::size_t n = amp.size();
     if (n == 0) return 0;
-    if (t <= amp[0].t) return amp[0].v;  // the curve starts at 0 (the zero dot at 0 ms)
-    if (t >= amp[n - 1].t) return amp[n - 1].v;
-    std::size_t s = 0;
-    while (s < n - 2 && t >= amp[s + 1].t) s++;
-    const Dot& a = amp[s];
-    const Dot& b = amp[s + 1];
-    const double d = b.t - a.t, x = d > 0 ? (t - a.t) / d : 1, y = dsp::curveY(x, a.c);
-    return a.v + (b.v - a.v) * y;
+    return dsp::evalRaw(amp, false, t);  // the curve starts at 0 (the zero dot at 0 ms)
 }
 
 int envInsert(std::vector<Dot>& amp, double t) {
@@ -55,7 +49,7 @@ int envInsert(std::vector<Dot>& amp, double t) {
 bool envRemove(std::vector<Dot>& amp, int i) {
     if (i < 2 || static_cast<std::size_t>(i) + 2 > amp.size()) return false;
     const std::size_t k = static_cast<std::size_t>(i);
-    amp[k - 1].c = clampd(amp[k - 1].c + amp[k].c, -1, 1);
+    amp[k - 1].c = clamp(amp[k - 1].c + amp[k].c, -1, 1);
     amp.erase(amp.begin() + static_cast<std::ptrdiff_t>(k));
     return true;
 }
@@ -63,8 +57,8 @@ bool envRemove(std::vector<Dot>& amp, int i) {
 EnvFit fitEnv(const std::vector<Dot>& amp, int hold, double relMs, double relC, EnvFitMode mode) {
     EnvFit out;
     out.release.mode = SoundSpec::Release::Mode::time;
-    out.release.ms = clampd(round1(relMs > 0 ? relMs : kEnvReleaseDefault), kEnvReleaseMin, kEnvReleaseMax);
-    out.release.c = relC > 1 ? kEnvReleaseCDefault : clampd(relC, -1, 1);
+    out.release.ms = clamp(round1(relMs > 0 ? relMs : kEnvReleaseDefault), kEnvReleaseMin, kEnvReleaseMax);
+    out.release.c = relC > 1 ? kEnvReleaseCDefault : clamp(relC, -1, 1);
     if (amp.size() < 2) {  // never from a spec (2..8 dots): the factory envelope
         out.amp = {Dot{0, 0, 0}, Dot{kEnvAttackMin, 1, 0}, Dot{200, 0.9, -0.2}, Dot{1200, 0, 0}};
         out.hold = 3;
@@ -82,7 +76,7 @@ EnvFit fitEnv(const std::vector<Dot>& amp, int hold, double relMs, double relC, 
     double ca = 0;
     if (a0.v < 0.01 && si > 1) {
         e.push_back(Dot{std::max(kEnvAttackMin, amp[1].t), amp[1].v, amp[1].c});
-        ca = clampd(a0.c, -1, 1);
+        ca = clamp(a0.c, -1, 1);
         i0 = 2;
     } else {
         e.push_back(Dot{std::max(kEnvAttackMin, a0.t), a0.v, a0.c});
@@ -115,7 +109,7 @@ EnvFit fitEnv(const std::vector<Dot>& amp, int hold, double relMs, double relC, 
         e[i].t = round1(e[i].t);
         e[i].v = round2(e[i].v);
     }
-    e.back().t = clampd(e.back().t, kEnvSustainMin, kEnvSustainMax);
+    e.back().t = clamp(e.back().t, kEnvSustainMin, kEnvSustainMax);
     gapPass();
     out.hold = static_cast<int>(e.size()) - 1;
     return out;

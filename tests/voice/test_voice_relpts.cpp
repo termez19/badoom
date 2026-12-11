@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core/release_curve.h"
+#include "support/bits.h"
 #include "voice/voice_test_support.h"
 
 using namespace bd;
@@ -19,10 +20,7 @@ using namespace bd::test::voice;
 
 namespace {
 
-bool sameBits (const std::vector<float>& a, const std::vector<float>& b)
-{
-    return a.size() == b.size() && std::memcmp (a.data(), b.data(), a.size() * sizeof (float)) == 0;
-}
+using bd::test::sameBits;
 
 // The expected gain at u (an independent copy of the end rule: the last 0.5 ms times a half cosine down to 0).
 double gPts (double u, double c, const std::vector<RelPt>& p, double ms)

@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "PluginTestSupport.h"
+#include "UiHarness.h"
 #include "UiTestSupport.h"
 #include "plugin/PluginProcessor.h"
 #include "plugin/ui/Animator.h"
@@ -21,33 +22,11 @@ using namespace bd::test::plugin_support;
 using namespace bd::test::ui_support;
 using namespace bd::plugin::ui;
 using Catch::Approx;
+using bd::test::ui_harness::UiEnv;
+using bd::test::ui_harness::Watch;
 
 namespace
 {
-    struct Env
-    {
-        std::unique_ptr<bd::plugin::Processor> proc = makeProcessor();
-        juce::Component host;
-        Animator anim { host };
-        int begins = 0, ends = 0;   // the history hooks: one begin / end pair = one undo step
-        UiContext ctx { *proc, anim, [this] { ++begins; }, [this] { ++ends; } };
-    };
-
-    struct GestureLog final : juce::AudioProcessorParameter::Listener
-    {
-        int begins = 0, ends = 0;
-        void parameterValueChanged (int, float) override {}
-        void parameterGestureChanged (int, bool starting) override { (starting ? begins : ends)++; }
-    };
-
-    struct Watch
-    {
-        juce::RangedAudioParameter* p;
-        GestureLog log;
-        Watch (bd::plugin::Processor& proc, const char* id) : p (proc.apvts.getParameter (id)) { p->addListener (&log); }
-        ~Watch() { p->removeListener (&log); }
-    };
-
     PicHandle node (PicCanvas& c)
     {
         const auto hs = c.handles();
@@ -69,7 +48,7 @@ namespace
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_square_drag_changes_two_params_in_one_undo_step")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     Watch wTone (*e.proc, "dirtTone"), wBias (*e.proc, "dirtBias"), wBite (*e.proc, "dirtBite"), wBreak (*e.proc, "dirtBreakup");
 
@@ -82,23 +61,23 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_square_drag_changes_two_params_in
     CHECK (getPlain (*e.proc, "dirtBreakup") == Approx (0.55).margin (1e-6));
     CHECK (e.begins == 1);   // one history step
     CHECK (e.ends == 1);
-    CHECK (wTone.log.begins == 1);   // one host gesture per parameter
-    CHECK (wTone.log.ends == 1);
-    CHECK (wBias.log.begins == 1);
-    CHECK (wBias.log.ends == 1);
-    CHECK (wBite.log.begins <= 1);   // put at the character's values when the switch went on, still one gesture
-    CHECK (wBite.log.begins == wBite.log.ends);
+    CHECK (wTone.count.begins == 1);   // one host gesture per parameter
+    CHECK (wTone.count.ends == 1);
+    CHECK (wBias.count.begins == 1);
+    CHECK (wBias.count.ends == 1);
+    CHECK (wBite.count.begins <= 1);   // put at the character's values when the switch went on, still one gesture
+    CHECK (wBite.count.begins == wBite.count.ends);
 
     // square B: break x bite
-    const int breakBefore = wBreak.log.begins;   // the first drag put the character's value there already
+    const int breakBefore = wBreak.count.begins;   // the first drag put the character's value there already
     const auto b = node (p.squareB());
     drag (p.squareB(), { b.x, b.y }, -31.2f, -31.2f);   // break -0.2, bite +0.2
     CHECK (getPlain (*e.proc, "dirtBreakup") == Approx (0.35).margin (1e-6));
     CHECK (getPlain (*e.proc, "dirtBite") == Approx (0.9).margin (1e-6));
     CHECK (e.begins == 2);
     CHECK (e.ends == 2);
-    CHECK (wBreak.log.begins == breakBefore + 1);
-    CHECK (wBreak.log.ends == wBreak.log.begins);
+    CHECK (wBreak.count.begins == breakBefore + 1);
+    CHECK (wBreak.count.ends == wBreak.count.begins);
     CHECK (getPlain (*e.proc, "dirtTone") == Approx (0.5).margin (1e-6));   // A is untouched by B's drag
 
     // a drag along one axis changes one parameter only
@@ -111,7 +90,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_square_drag_changes_two_params_in
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_node_is_an_xy_handle_of_the_panel_colour")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     for (PicCanvas* c : { &p.squareA(), &p.squareB() })
     {
@@ -131,7 +110,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_node_is_an_xy_handle_of_the_panel
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_amount_is_dragged_up_and_down")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     const auto ab = p.amountBounds();
     REQUIRE_FALSE (ab.isEmpty());
@@ -174,7 +153,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_amount_is_dragged_up_and_down")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_content_fits_382_by_380")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     CHECK (D::kContentW == 382);
     CHECK (D::kContentH <= 380);
@@ -205,7 +184,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_content_fits_382_by_380")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_character_names_are_lower_case")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     const char* want[6] = { "ember", "fist", "torn", "snarl", "disrespect", "damn" };
     REQUIRE (p.grid().count() == 6);
@@ -237,7 +216,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_character_names_are_lower_case")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_low_guard_is_not_shown_but_stays")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     // no handle, no span and no word for it
     CHECK (node (p.squareA()).kind == PicHandle::Kind::node);
@@ -261,7 +240,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_low_guard_is_not_shown_but_stays"
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_background_is_the_live_picture")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     // the second square: the first 300 ms of a kick, clean and through the real dirt
     const auto& k = p.kick();
@@ -293,7 +272,7 @@ TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_background_is_the_live_picture")
 
 TEST_CASE_METHOD (PluginTestFixture, "ui_dirt4_png")
 {
-    Env e;
+    UiEnv e;
     D p (e.ctx);
     for (const float s : { 1.0f, 2.0f })
     {

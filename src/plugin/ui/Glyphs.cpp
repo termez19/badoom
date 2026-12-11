@@ -9,6 +9,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "core/ui_math.h"
+#include "plugin/ui/DrawUtil.h"
+#include "plugin/ui/UiNum.h"
 
 namespace bd::plugin::ui
 {
@@ -36,25 +38,10 @@ namespace
     // JS toFixed(1) of a coordinate: the page writes its paths with one decimal (S:1441, 1515, 1520, 1528).
     float r1 (double v) noexcept { return static_cast<float> (std::round (v * 10.0) / 10.0); }
 
-    // ---- hashing of the value keys ---------------------------------------------------------------------------------
+    // ---- keys of the values -----------------------------------------------------------------------------------------
 
-    struct Hasher
-    {
-        std::uint64_t h = 1469598103934665603ull;
-
-        Hasher& add (std::uint64_t v) noexcept
-        {
-            for (int i = 0; i < 8; ++i)
-            {
-                h ^= (v >> (8 * i)) & 0xffu;
-                h *= 1099511628211ull;
-            }
-            return *this;
-        }
-
-        Hasher& addInt (long long v) noexcept { return add (static_cast<std::uint64_t> (v)); }
-        Hasher& addVal (double v) noexcept { return addInt (std::llround (v * 10000.0)); }   // 1e-4: float jitter of a parameter is one key
-    };
+    // A parameter in a key: quantised to 1e-4, so the float jitter of a parameter is one key.
+    double q4 (double v) noexcept { return static_cast<double> (std::llround (v * 10000.0)); }
 
     // ---- the neon of an icon: CSS drop-shadow(0 0 3px c) drop-shadow(0 0 8px c at 70 %) (S:94-97). A CSS blur length is the
     // standard deviation, the recipe's blur is the canvas shadowBlur = twice that (see Glow.h).
@@ -127,19 +114,6 @@ namespace
 
     Store& store() { return *Store::getInstance(); }
 
-    // ---- paths -----------------------------------------------------------------------------------------------------
-
-    const juce::Path& staticPath (const char* svg)
-    {
-        // The constant shapes: parsed once, never freed (a handful of tiny paths).
-        static std::vector<std::pair<const char*, juce::Path>> list;
-        for (auto& [k, p] : list)
-            if (k == svg)
-                return p;
-        list.emplace_back (svg, juce::Drawable::parseSVGPath (svg));
-        return list.back().second;
-    }
-
     enum Kind : int { kPlay, kWave, kGlide, kDirt, kFilter, kWide, kClip, kLayer, kButton, kChar };
 
     // S:1437-1441 glyph0: the dirt on a sine as a polyline, w x h viewBox.
@@ -174,10 +148,10 @@ namespace
         return p;
     }
 
-    Hasher dirtKey (Kind k, const dirt::DirtParams& p)
+    std::uint64_t dirtKey (Kind k, const dirt::DirtParams& p)
     {
-        return Hasher {}.addInt (k).addVal (p.amount).addInt (static_cast<int> (p.character))
-            .addVal (p.tone).addVal (p.bite).addVal (p.bias).addVal (p.breakup).addVal (p.sub);
+        return num::cacheKey ({ static_cast<double> (k), q4 (p.amount), static_cast<double> (static_cast<int> (p.character)),
+                                q4 (p.tone), q4 (p.bite), q4 (p.bias), q4 (p.breakup), q4 (p.sub) });
     }
 
     // S:1512-1516 filterGlyph: the real response curve, 20 Hz to 20 kHz, 41 points. The page's call passes no keepSub.
@@ -271,45 +245,45 @@ namespace
             case Setting::play:
             {
                 const int i = clampInt (in.playStyle, 0, 1);
-                return { staticPath (kPlayPaths[i]), Hasher {}.addInt (kPlay).addInt (i).h };
+                return { draw::cachedSvgPath (kPlayPaths[i]), num::cacheKey ({ static_cast<double> (kPlay), static_cast<double> (i) }) };
             }
             case Setting::wave:
             {
                 const int i = clampInt (in.wave, 0, 3);
-                return { staticPath (kWavePaths[i]), Hasher {}.addInt (kWave).addInt (i).h };
+                return { draw::cachedSvgPath (kWavePaths[i]), num::cacheKey ({ static_cast<double> (kWave), static_cast<double> (i) }) };
             }
             case Setting::glide:
             {
                 const int i = clampInt (in.glideMode, 0, 2);
-                return { staticPath (kGlidePaths[i]), Hasher {}.addInt (kGlide).addInt (i).h };
+                return { draw::cachedSvgPath (kGlidePaths[i]), num::cacheKey ({ static_cast<double> (kGlide), static_cast<double> (i) }) };
             }
             case Setting::dirt:
             {
                 const auto p = dirtIconParams (in.dirt);
-                const auto key = dirtKey (kDirt, p).h;
+                const auto key = dirtKey (kDirt, p);
                 return { st.path (key, [&] { return dirtPath (p, kGlyphW, kGlyphH); }), key };
             }
             case Setting::filter:
             {
                 const double a = in.filter.amount != 0.0 ? in.filter.amount : in.filter.lastAmount;   // S:1513
                 const int slope = in.filter.slope >= 18 ? 24 : 12;
-                const auto key = Hasher {}.addInt (kFilter).addVal (a).addInt (slope).addVal (in.filter.res).h;
+                const auto key = num::cacheKey ({ static_cast<double> (kFilter), q4 (a), static_cast<double> (slope), q4 (in.filter.res) });
                 return { st.path (key, [&] { return filterPath (a, slope, in.filter.res); }), key };
             }
             case Setting::wide:
             {
                 const double a = std::clamp (in.wideAmount, 0.0, 1.0);
-                const auto key = Hasher {}.addInt (kWide).addVal (a).h;
+                const auto key = num::cacheKey ({ static_cast<double> (kWide), q4 (a) });
                 return { st.path (key, [&] { return widePath (a); }), key };
             }
             case Setting::clip:
             {
                 const double push = std::clamp (in.clip.push, 0.0, 1.0), k = clipK (in.clip);
-                const auto key = Hasher {}.addInt (kClip).addVal (push).addVal (k).h;
+                const auto key = num::cacheKey ({ static_cast<double> (kClip), q4 (push), q4 (k) });
                 return { st.path (key, [&] { return clipPath (push, k); }), key };
             }
             case Setting::layer:
-                return { staticPath (kLayerPath), Hasher {}.addInt (kLayer).h };
+                return { draw::cachedSvgPath (kLayerPath), num::cacheKey ({ static_cast<double> (kLayer) }) };
         }
         return {};
     }
@@ -358,7 +332,7 @@ namespace
         g.addTransform (juce::AffineTransform::translation (fit.getX(), fit.getY()));
         if (glow != nullptr)
         {
-            const auto key = Hasher {}.add (valueKey).addInt (std::lround (fit.getWidth() * 8.0f)).h;
+            const auto key = num::cacheKeyStep (valueKey, static_cast<std::uint64_t> (std::lround (fit.getWidth() * 8.0f)));
             if (glowUnit != nullptr)   // the glow of a neighbouring value (baked per step), the stroke stays exact
             {
                 juce::Path gp (*glowUnit);
@@ -388,13 +362,13 @@ juce::Path settingGlyphPath (Setting s, const GlyphInput& in)
 
 juce::Path buttonGlyphPath (Button b)
 {
-    return staticPath (kButtonPaths[clampInt (static_cast<int> (b), 0, 4)]);
+    return draw::cachedSvgPath (kButtonPaths[clampInt (static_cast<int> (b), 0, 4)]);
 }
 
 juce::Path dirtCharacterGlyphPath (dirt::Character c, double amount, const dirt::Fine* fine)
 {
     const auto p = dirtParamsOf (amount, static_cast<int> (c), fine != nullptr ? *fine : dirt::characterDef (c).def);
-    return store().path (dirtKey (kChar, p).h, [&] { return dirtPath (p, kCharGlyphW, kCharGlyphH); });
+    return store().path (dirtKey (kChar, p), [&] { return dirtPath (p, kCharGlyphW, kCharGlyphH); });
 }
 
 void drawSettingGlyph (juce::Graphics& g, Setting s, juce::Rectangle<float> box, const GlyphInput& in, const IconLook& look)
@@ -413,7 +387,7 @@ void drawSettingGlyph (juce::Graphics& g, Setting s, juce::Rectangle<float> box,
         auto qd = in.dirt;
         qd.amount = qa;
         const auto qp = dirtIconParams (qd);
-        const auto qkey = dirtKey (kDirt, qp).h;
+        const auto qkey = dirtKey (kDirt, qp);
         const juce::Path qpath = store().path (qkey, [&] { return dirtPath (qp, kGlyphW, kGlyphH); });
         const auto recipe = dirtGlow (qa);
         const auto stroke = mixWhite (hue, static_cast<float> (0.7 * a * a));
@@ -430,7 +404,7 @@ void drawButtonGlyph (juce::Graphics& g, Button b, juce::Rectangle<float> box, c
     const auto fit = glyphFit (box);
     const auto hue = b == Button::snap ? colourOf (Hue::pitch) : grey::t1;   // S:169
     const auto p = paintOf (hue, look.state);
-    const auto key = Hasher {}.addInt (kButton).addInt (static_cast<int> (b)).h;
+    const auto key = num::cacheKey ({ static_cast<double> (kButton), static_cast<double> (static_cast<int> (b)) });
     paintShape (g, buttonGlyphPath (b), fit, kGlyphW, 1.6f, p.stroke, p.glow ? &kIconCss : nullptr, hue, key);
 }
 
@@ -443,7 +417,7 @@ void drawDirtCharacterGlyph (juce::Graphics& g, dirt::Character c, juce::Rectang
     const auto fit = juce::Rectangle<float> (kCharGlyphW * s, kCharGlyphH * s).withCentre (box.getCentre());
 
     const auto p = dirtParamsOf (amount, static_cast<int> (c), fine != nullptr ? *fine : dirt::characterDef (c).def);
-    const auto key = dirtKey (kChar, p).h;
+    const auto key = dirtKey (kChar, p);
     const auto& path = store().path (key, [&] { return dirtPath (p, kCharGlyphW, kCharGlyphH); });
 
     const auto hue = colourOf (Setting::dirt);

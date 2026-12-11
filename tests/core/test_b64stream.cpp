@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "support/timing.h"
+
 namespace {
 
 int refIndex(unsigned char ch)
@@ -94,7 +96,7 @@ TEST_CASE("b64stream_decodes_16_mib_input")
 
     const auto t0 = std::chrono::steady_clock::now();
     const auto out = bd::b64Decode(text);
-    const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const auto ms = bd::test::msSince(t0);
     std::printf("b64stream: 16 MiB decoded in %.1f ms\n", ms);
     CHECK(out == raw);
 }

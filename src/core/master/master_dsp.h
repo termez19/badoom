@@ -7,13 +7,15 @@
 #include <cstddef>
 #include <vector>
 
+#include "core/dsp/biquad.h"
+#include "core/jsmath.h"
 #include "core/master/master_settings.h"
 
 namespace bd::master {
 
-inline constexpr double kSR = 48000.0;                       // master.js:20
-inline constexpr double kPi = 3.141592653589793;             // Math.PI
-inline constexpr double kTwoPi = 3.141592653589793 * 2.0;    // master.js:20 TWO_PI
+inline constexpr double kSR = kEngineSr;                     // master.js:20
+using jsm::kPi;                                              // Math.PI
+using jsm::kTwoPi;                                           // master.js:20 TWO_PI
 inline constexpr double kSqrt1_2 = 0.7071067811865476;       // Math.SQRT1_2
 inline constexpr double kSubSplit = 90.0;                    // master.js:31 SUB_SPLIT
 inline constexpr double kTravel = 0.05;                      // master.js:31 TRAVEL
@@ -27,7 +29,7 @@ double kaiser (double r, double beta);
 
 // master.js:67-72 RBJ biquad (low-pass or high-pass), freq clamped to [1, 0.49 SR]
 enum class BqType { lp, hp };
-struct Coeffs { double b0, b1, b2, a1, a2; };
+using Coeffs = dsp::BiquadCoeffs;   // the same RBJ coefficients as kick.js:274 (b0 b1 b2 a1 a2)
 Coeffs biquad (BqType type, double f, double q);
 // master.js:73-82 transposed direct form II from zero state, in place
 void bqFwd (const Coeffs& c, double* x, std::size_t n);

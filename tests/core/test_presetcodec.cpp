@@ -15,6 +15,10 @@
 #include "core/preset.h"
 #include "core/sample.h"
 #include "core/sound_spec.h"
+#include "support/spec_helpers.h"
+#include "support/timing.h"
+
+using bd::test::specText;
 
 using Catch::Matchers::WithinAbs;
 using bd::Dot;
@@ -65,8 +69,6 @@ void refused(const std::string& text, std::string_view reason) {
     CHECK(r.err.find(reason) != std::string::npos);
     if (r.err.find(reason) == std::string::npos) INFO("got: " << r.err);
 }
-
-std::string specText(const SoundSpec& s) { return bd::json::write(bd::toJson(s)); }
 
 std::string tone(std::size_t n) {
     std::vector<float> f(n);
@@ -604,7 +606,7 @@ TEST_CASE("presetcodec_over_16_mib_is_refused_before_parsing", "[presetcodec]") 
     const std::string big(bd::kMaxPresetBytes + 1, '[');
     const auto t0 = std::chrono::steady_clock::now();
     const PresetResult r = bd::parsePresets(big, true);
-    const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const auto ms = bd::test::msSince(t0);
     CHECK(r.presets.empty());
     CHECK(r.err.find("too big") != std::string::npos);
     CHECK(ms < 50);

@@ -109,6 +109,13 @@ private:
     void paintPicture (juce::Graphics&, PicCanvas&);
     void paintMeterAndStrip (juce::Graphics&, PicCanvas&, int mode);
     std::vector<PicHandle> makeHandles();
+    PicHandle pushHandle();
+    PicHandle kneeHandle();
+    PicHandle releaseHandle();
+    PicHandle ceilingHandle (bool low);
+    void arrowKey (int lr, int ud, bool fine);   // the arrows on any handle
+    void startDrag();
+    void endDrag (bool cancel);
     void onParam();
     void syncModes();
 

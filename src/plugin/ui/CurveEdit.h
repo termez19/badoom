@@ -42,7 +42,9 @@ public:
     // v4 envelope (PLAN C2, part3.html:164-354). Reaches of the mockup's envHit: a handle 12 px, a bend 9 px, the line 8 px.
     static constexpr double kOutline = 0.9;
     static constexpr double kHandleReach = 12, kEnvBendReach = 9, kLineReach = 8;
-    static constexpr double kEnvGapMs = 1;                       // between neighbouring envelope dots
+    static constexpr double kEnvGapMs = bd::kEnvGap;             // between neighbouring envelope dots (core env_fit.h)
+    // C2: an extra dot plays (and is shown) only strictly inside (ta + 1, ts - 1); ta the attack time, ts the hold time.
+    static constexpr bool extraPlays (double t, double ta, double ts) noexcept { return t > ta + kEnvGapMs && t < ts - kEnvGapMs; }
     static constexpr double kAttackMin = 0.5, kAttackMax = 2000, kAttackLevelMin = 0.01;
     // L6 (owner 2026-12-10): an edit keeps the whole sound (hold + release, picEndMs) within kSoundMax and the hold within
     // kHoldMax (the engine renders up to 3000 ms); a value that is already past them (an old project) is not pulled back, it
@@ -164,7 +166,6 @@ public:
     int extraAll() const noexcept { return extraCount() + relCount(); }                        // both (capped at kMaxExtra)
 
     // R handle geometry (what B3-D draws and the hit test uses).
-    double rLevel() const;                                 // the hold level the node sits on
     juce::Point<double> rHandlePos() const;                // (x of hold + r, the zero line)
     juce::Point<double> relPtPos (int i) const;            // the handle of release point i (index out of range = (0, 0))
     double relLevelAt (double u) const;                    // the level on the release slope at share u (hold level x relK)

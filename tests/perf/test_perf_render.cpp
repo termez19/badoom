@@ -15,6 +15,7 @@
 #include "core/sound.h"
 #include "core/sound_spec.h"
 #include "core/take.h"
+#include "support/hash.h"
 
 namespace {
 
@@ -25,14 +26,7 @@ double cpuMs() {
 }
 
 void hashVec(std::uint64_t& h, const std::vector<float>& v) {
-    for (const float f : v) {
-        std::uint32_t u = 0;
-        std::memcpy(&u, &f, sizeof u);
-        for (int b = 0; b < 4; ++b) {
-            h ^= (u >> (8 * b)) & 0xffu;
-            h *= 1099511628211ull;
-        }
-    }
+    h = bd::test::fnv1a(v.data(), v.size() * sizeof(float), h);
     h ^= v.size();
     h *= 1099511628211ull;
 }

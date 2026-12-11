@@ -8,14 +8,6 @@
 namespace bd::plugin::ui
 {
 
-namespace
-{
-    // S:188: drop-shadow(0 0 3px C) drop-shadow(0 0 8px C at 70 %) of the glyph strokes.
-    constexpr GlowRecipe kModeGlow { { { { 8.0f, 1.3f, 0.7f, 0.0f }, { 3.0f, 1.3f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 0.0f } } }, 2 };
-
-    juce::Font nameFont() { return mono (11.0f).withExtraKerningFactor (0.06f); }
-}
-
 ModeRow::ModeRow (juce::Colour colour) : colour_ (colour)
 {
     setSize (382, kHeight);
@@ -126,7 +118,7 @@ void ModeRow::layout()
     if (options_.empty())
         return;
 
-    const auto font = nameFont();
+    const auto font = modeNameFont();
     std::vector<int> widths (options_.size());
     for (size_t i = 0; i < options_.size(); ++i)
     {
@@ -204,12 +196,12 @@ void ModeRow::paint (juce::Graphics& g)
         glyph.applyTransform (juce::AffineTransform::translation (static_cast<float> (s.bounds.getX()),
                                                                   static_cast<float> (s.bounds.getY()) + (kButtonH - kGlyphH) * 0.5f));
         if (on && ! o.dim && ! glyph.isEmpty())
-            glow_.draw (g, glyph, ink, kModeGlow, (static_cast<std::uint64_t> (layoutGen_) << 8) | static_cast<std::uint64_t> (i));
+            glow_.draw (g, glyph, ink, recipe::cell, (static_cast<std::uint64_t> (layoutGen_) << 8) | static_cast<std::uint64_t> (i));
         g.setColour (ink);
         g.strokePath (glyph, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         g.setColour (nm);
-        g.setFont (nameFont());
+        g.setFont (modeNameFont());
         g.drawText (o.name, s.bounds.getX() + kGlyphW + kNameGap, s.bounds.getY(), static_cast<int> (std::ceil (s.nameW)) + 2,
                     kButtonH, juce::Justification::centredLeft, false);
     }
